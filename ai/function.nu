@@ -90,7 +90,18 @@ export def closure-run [list --fallback: string] {
             }
             ConfirmExec: {|m d a| ConfirmExec $m $d $in $a }
         }
-        $x | insert result (do -i $f $a $c)
+        # `do -i` (ignore-errors) used to swallow any exception from the
+        # handler into a bare `null` result — indistinguishable from a
+        # legitimate empty/null return, so a failed write (or any handler
+        # bug) silently looked like success to the model. Surface it as an
+        # `err` instead, the same shape the "function not found" branch above
+        # already uses, so ledger-send's `if "err" in $x` routing catches it.
+        let outcome = (try {
+            {result: (do $f $a $c)}
+        } catch { |e|
+            {err: ($e.msg? | default ($e | to text))}
+        })
+        $x | merge $outcome
     }
 }
 

@@ -38,13 +38,17 @@ export def render [vars: record] {
 export def try_json [] {
     let i = $in
     if ($i | describe) == 'string' {
-        mut x = ''
-        $x = do -i { $i | from yaml }
-        if ($x | is-not-empty) { return $x }
-        $x = do -i { $i | from json }
-        if ($x | is-not-empty) { return $x }
-        $x = do -i { $i | from nuon }
-        if ($x | is-not-empty) { return $x }
+        # Each parser's success is tracked explicitly (`ok`), not inferred
+        # from `is-not-empty` — a tool call with no/all-default arguments
+        # legitimately parses to `{}`/`[]`/null, which `is-not-empty` reads
+        # as "parse failed" and falls through, eventually returning the
+        # literal string 'Deserialization failed' as if it were the parsed
+        # arguments. Callers then do `$args.field?` on that string and crash
+        # with "string doesn't support cell paths".
+        for parser in [{|s| $s | from yaml} {|s| $s | from json} {|s| $s | from nuon}] {
+            let r = (try { {ok: true, val: (do $parser $i)} } catch { {ok: false, val: null} })
+            if $r.ok { return $r.val }
+        }
         return 'Deserialization failed'
     } else {
         $i
