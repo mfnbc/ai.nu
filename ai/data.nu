@@ -43,6 +43,8 @@ export def upsert-model [--delete --action: closure] {
             has_fn: 0
             has_search: 0
             has_thinking: 0
+            can_disable: 1
+            reasoning_effort: ''
         }
     }
 }
@@ -97,6 +99,8 @@ export def --env init [] {
                 has_fn BOOLEAN DEFAULT 1,
                 has_search BOOLEAN DEFAULT 0,
                 has_thinking BOOLEAN DEFAULT 0,
+                can_disable BOOLEAN DEFAULT 1,
+                reasoning_effort TEXT DEFAULT '',
                 PRIMARY KEY (name)
             );"
             "CREATE TABLE IF NOT EXISTS sessions (
@@ -272,7 +276,8 @@ export def role [...args] {
     } else {
         sqlx $"select * from prompt where name = '($args.0)'" | first
     }
-    let pls = $role.placeholder | from yaml
+    let raw = $role.placeholder?
+    let pls = if ($raw | describe) == 'string' { $raw | from yaml } else { $raw | default [] }
     let plm = $pls | each { Q $in } | str join ', '
     let plm = sqlx $"select name, yaml from placeholder where name in \(($plm)\)"
     | reduce -f {} {|i,a|
@@ -296,8 +301,8 @@ export def role [...args] {
         | insert $"($i.item)" $v
     }
 
-    let system = if ($role.system | is-not-empty) {
+    let system = if ($role.system? | default '' | is-not-empty) {
         $role.system | render $val
-    }
-    {system: $system, vals: $val, template: $role.template}
+    } else { '' }
+    {system: $system, vals: $val, template: ($role.template? | default '')}
 }
