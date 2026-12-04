@@ -59,8 +59,9 @@ export def req [
     #   [1,0] always-thinking: omit field, server default is thinking (e.g. GLM)
     #   [0,_] non-thinking model: send nothing
     match [$thinking, ($can_disable | default 0)] {
-        [1, 1] => { $o.enable_thinking = false }
-        [2, _] => { $o.enable_thinking = true }
+        # llama.cpp reads the switch from chat_template_kwargs; others from the top level: send both
+        [1, 1] => { $o.enable_thinking = false; $o.chat_template_kwargs = {enable_thinking: false} }
+        [2, _] => { $o.enable_thinking = true; $o.chat_template_kwargs = {enable_thinking: true} }
         _ => {}
     }
     # reasoning_effort: only sent for thinking models
