@@ -34,3 +34,11 @@ handler call. Worth reporting upstream or opening a PR against fj0r/ai.nu.
 - `ai/call.nu`: `ai-do` and `ai-chat` take `--purpose(-u)`; `ai/completion.nu`: `cmpl-purpose`.
 - The purposes themselves live in the local database (`$nu.data-dir/openai.db`), not here: finder (little Gemma),
   reasoner (Big Gemma), second-voice (gpt-oss, `can_disable 0`, effort low).
+
+## Contracts (2026-12-08)
+
+- `ai/contract.nu` (exported from mod.nu): the means to make and use nu-agent contracts (github.com/mfnbc/nu-agent);
+  the contracts themselves stay in their projects (`--dir`, else `$env.AI_CONTRACTS`, else `./contracts`).
+  `ai-contract-load`, `-list`, `-prompt`, `-install`, `-check`, `-schema`, `-ask`; `ai-ask-batch` (a list of
+  {system, user, tag?, schema?} by `--purpose` or a per-call `--url`/`--model`, retried, schema as response_format);
+  `ai-json` (a model's answer as JSON). Moved from biblexicon_builder's contract.nu and model.nu.

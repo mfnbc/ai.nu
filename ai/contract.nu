@@ -1,0 +1,212 @@
+# Contracts: the model's side of a task as a TOML file, the nu-agent model (github.com/mfnbc/nu-agent,
+# docs/CONTRACTS.md): a role, an action scope (the verb, what it returns), the shapes in and out, and the prompt.
+#
+# The contracts belong to their projects: each project carries its own (`<project>/contracts/*.toml`, or wherever it
+# says with --dir) as it carries its skills, and a contract improves by a new version, never by an edit that loses
+# the old answers' meaning: every answer records the contract's name and version. ai.nu holds only the means to make
+# and use them: load, check, the answer's JSON schema, install as a prompt, ask.
+#
+# The verb built is `Enrich`: a record in, the declared fields filled (`returns = "fields"`: only those; `"record"`:
+# the record echoed with them), checked against the declared enums and types. The model answers; the check says only
+# whether the answer has the shape.
+#
+# Who answers: a purpose (--purpose finder, ai-purpose lists them), or a server and model given per call (--url,
+# --model), held in memory and never written to the provider table.
+
+use sqlite.nu *
+use base.nu [ai-req ai-send]
+use data.nu [session upsert-prompt]
+
+# The directory a contract is looked for in: --dir, else $env.AI_CONTRACTS, else ./contracts.
+def contract-dir [dir?: string] {
+    $dir | default ($env.AI_CONTRACTS? | default 'contracts') | path expand
+}
+
+# A contract by name (rate-reading → <dir>/rate_reading.toml) or by path.
+export def ai-contract-load [name: string, --dir: string] {
+    let p = if ($name | str ends-with '.toml') { $name | path expand } else {
+        contract-dir $dir | path join $"($name | str replace -a '-' '_').toml"
+    }
+    if not ($p | path exists) { error make {msg: $"no contract ($name) at ($p)"} }
+    let c = open $p
+    for k in [metadata action prompt] {
+        if ($c | get -o $k) == null { error make {msg: $"contract ($p) has no [($k)]"} }
+    }
+    if $c.action.verb != 'Enrich' {
+        error make {msg: $"contract ($c.metadata.name): verb ($c.action.verb) is not built \(Enrich is\)"}
+    }
+    $c | insert path $p
+}
+
+# The contracts in a directory.
+export def ai-contract-list [--dir: string] {
+    glob (contract-dir $dir | path join '*.toml') | each {|p|
+        let c = open $p
+        {name: $c.metadata.name, version: $c.metadata.version, verb: $c.action.verb,
+         description: $c.metadata.description, path: ($p | path basename)}
+    }
+}
+
+# The contract as a prompt record (the prompt table: name, system, template, placeholder, description).
+export def ai-contract-prompt [c: record] {
+    {name: $c.metadata.name, system: $c.prompt.system, template: ($c.prompt.template? | default '{{}}'),
+     placeholder: '[]', description: $"($c.metadata.description) \(contract v($c.metadata.version)\)"}
+}
+
+# Put a contract into the prompt table, so a person can run it by hand: `{...} | to json | ai-do <name>`.
+export def ai-contract-install [name: string, --dir: string] {
+    let rec = ai-contract-prompt (ai-contract-load $name --dir $dir)
+    $rec | upsert-prompt | ignore
+    $"installed ($rec.name): ai-do ($rec.name)"
+}
+
+# Whether an answer has the contract's shape: the problems, empty when it does.
+export def ai-contract-check [c: record, input: record, out: record] {
+    let fill = $c.schema?.fill? | default {}
+    let missing = $fill | columns | where {|k| ($out | get -o $k) == null } | each {|k| $"missing ($k)" }
+    let bad_enum = $fill | transpose k spec
+        | where {|f| ($f.spec.enum? | default null) != null and ($out | get -o $f.k) != null and ($out | get $f.k) not-in $f.spec.enum }
+        | each {|f| $"($f.k): '($out | get $f.k)' not one of ($f.spec.enum | str join ', ')" }
+    let bad_type = $fill | transpose k spec | where {|f| ($out | get -o $f.k) != null } | each {|f|
+        let d = $out | get $f.k | describe
+        match ($f.spec.type? | default (if ($f.spec.enum? | default null) != null { 'string' } else { '' })) {
+            'string' => (if $d != 'string' { $"($f.k): not a string" }),
+            'array' => (if not ($d =~ '^(list|table)') { $"($f.k): not a list" }),
+            _ => null
+        }
+    } | compact
+    let extra = $out | columns | where {|k| $k not-in ($fill | columns) and $k not-in ($input | columns) } | each {|k| $"extra key ($k)" }
+    # a record echoed back must keep the input as it came
+    let altered = if ($c.action.returns? | default 'fields') == 'record' {
+        $input | columns | where {|k| ($out | get -o $k) != ($input | get $k) } | each {|k| $"altered input ($k)" }
+    } else { [] }
+    [$missing $bad_enum $bad_type $extra $altered] | flatten
+}
+
+# The answer's JSON schema, from the declared fields, for a contract that returns only them (`[action] constrain`,
+# default true): the server holds the model to it. A record echoed back is not constrained (its keys are the input's).
+export def ai-contract-schema [c: record] {
+    let fill = $c.schema?.fill? | default {}
+    if ($c.action.returns? | default 'fields') != 'fields' or not ($c.action.constrain? | default true) or ($fill | is-empty) { return null }
+    let props = $fill | transpose k spec | reduce -f {} {|f, acc| $acc | insert $f.k (field-schema $f.spec) }
+    {type: object, properties: $props, required: ($fill | columns), additionalProperties: false}
+}
+
+# One declared field as JSON schema: a string (with its enum), or an array of records (`items`: field name to spec,
+# each required), with at most `max_items`.
+def field-schema [spec: record] {
+    let t = $spec.type? | default string
+    if $t == 'array' {
+        let items = $spec.items? | default {}
+        let inner = if ($items | is-empty) { {type: string} } else {
+            {type: object, properties: ($items | transpose k v | reduce -f {} {|i, acc| $acc | insert $i.k (field-schema $i.v) }),
+             required: ($items | columns), additionalProperties: false}
+        }
+        {type: array, items: $inner} | if ($spec.max_items? | default null) != null { insert maxItems $spec.max_items } else { $in }
+    } else if ($spec.enum? | default null) != null { {type: string, enum: $spec.enum} } else { {type: $t} }
+}
+
+# The session a batch is asked in: a purpose's, or one built in memory for a server and model given per call (the
+# model table's thinking switch applied when it knows the model; thinking off by default: a judgment, not an essay).
+def batch-session [purpose?: string, url?: string, model?: string, temperature?: float] {
+    if ($purpose | is-not-empty) {
+        let s = session -u $purpose
+        if $temperature != null { $s | upsert temperature $temperature } else { $s }
+    } else {
+        if ($url | is-empty) or ($model | is-empty) { error make {msg: "--purpose, or --url and --model, are required"} }
+        let caps = sqlx $"select * from model where name = (Q $model)" | get -o 0 | default {has_thinking: 1, can_disable: 1, reasoning_effort: ''}
+        {id: $env.AI_SESSION, provider: 'per-call', model: $model, baseurl: $"($url)/v1", api_key: 'none', adapter: 'openai',
+         temperature: ($temperature | default 0.0), has_fn: 0, has_thinking: $caps.has_thinking, can_disable: $caps.can_disable,
+         reasoning_effort: ($caps.reasoning_effort? | default '')}
+    }
+}
+
+# One ask, tried up to three times: two processes writing the history at the same moment can lock its database, and
+# the lock is the asker's, not the model's.
+def ask-once [s: record, max_tokens: int, a: record] {
+    try {
+        let req = null | ai-req $s | ai-req $s -r system $a.system
+            | if $max_tokens > 0 { upsert max_tokens $max_tokens } else { $in }
+            # a declared shape rides on the request as a JSON schema: the server constrains the answer to it
+            | if ($a.schema? | default null) != null {
+                upsert response_format {type: json_schema, json_schema: {name: answer, strict: true, schema: $a.schema}}
+            } else { $in }
+        let r = $a.user | ai-send -s $s --req $req --oneshot --quiet --tag ($a.tag? | default 'ai-ask-batch')
+        {content: ($r.result.content | default ''), reason: ($r.result.reason? | default ''), error: ''}
+    } catch {|e| {content: '', reason: '', error: ($e.msg + ' :: ' + ($e.debug | str substring 0..900))} }
+}
+
+# Ask a batch of questions, each in a fresh one-shot exchange: a list of {system, user, tag?, schema?} in (schema: a
+# JSON schema the answer is constrained to), a list of {content, reason, error} out, in order.
+export def ai-ask-batch [
+    --purpose(-u): string@cmpl-purpose
+    --url: string
+    --model: string
+    --temperature: float
+    --max-tokens: int = 0
+] {
+    let asks = $in
+    let s = batch-session $purpose $url $model $temperature
+    let max_tokens = if $max_tokens > 0 { $max_tokens } else { $s.max_tokens? | default 0 }
+    $asks | each {|a|
+        mut r = ask-once $s $max_tokens $a
+        mut n = 1
+        while $r.error != '' and $n < 3 { sleep (2sec * $n); $r = ask-once $s $max_tokens $a; $n += 1 }
+        $r
+    }
+}
+
+# A model's answer as JSON: the last fenced block that parses (a model may answer, think aloud, and answer again),
+# else the whole answer without its fences, else its outermost braces; {} where nothing parses.
+export def ai-json [] {
+    let raw = $in | default ''
+    let is_rec = {|v| $v | describe | str starts-with 'record' }
+    let fenced = $raw | split row '```' | enumerate | where {|x| $x.index mod 2 == 1 } | get item
+        | each {|b| let t = $b | str replace -r '^json\s*' '' | str trim; try { $t | from json } catch { null } }
+        | where {|v| do $is_rec $v }
+    if ($fenced | is-not-empty) { return ($fenced | last) }
+    let c = $raw | str replace -ra '^\s*```(?:json)?\s*' '' | str replace -ra '\s*```\s*$' '' | str trim
+    let whole = try { $c | from json } catch { null }
+    if (do $is_rec $whole) { return $whole }
+    let a = $c | str index-of '{'
+    let b = $c | str index-of -e '}'
+    let inner = if $a >= 0 and $b > $a { try { $c | str substring $a..$b | from json } catch { null } } else { null }
+    if (do $is_rec $inner) { $inner } else { {} }
+}
+
+# Ask under a contract: records in, one answer per record out, in order:
+# {input, out (the filled fields), problems, error, raw (the answer, when it has problems), contract, version,
+#  constrained}.
+export def ai-contract-ask [
+    name: string
+    --dir: string
+    --purpose(-u): string@cmpl-purpose
+    --url: string
+    --model: string
+    --temperature: float = 0.0
+    --max-tokens: int = 600
+    --tag: string = ''
+] {
+    let records = $in
+    let c = ai-contract-load $name --dir $dir
+    let fields = $c.schema?.fill? | default {} | columns
+    let tag = if ($tag | is-empty) { $"contract ($c.metadata.name) v($c.metadata.version)" } else { $tag }
+    let schema = ai-contract-schema $c
+    let answers = $records
+        | each {|r| {system: $c.prompt.system, user: ($r | to json -r), tag: $tag, schema: $schema} }
+        | ai-ask-batch --purpose $purpose --url $url --model $model --temperature $temperature --max-tokens $max_tokens
+    $records | zip $answers | each {|p|
+        let raw = $p.1.content | ai-json
+        let out = if ($c.action.returns? | default 'fields') == 'fields' {
+            $raw | select -o ...$fields | transpose k v | where v != null | reduce -f {} {|x, acc| $acc | insert $x.k $x.v }
+        } else { $raw }
+        let problems = if $p.1.error != '' { [] } else { ai-contract-check $c $p.0 $raw }
+        {input: $p.0, out: $out, problems: $problems, error: $p.1.error,
+         raw: (if ($problems | is-not-empty) { $p.1.content } else { null }),
+         contract: $c.metadata.name, version: $c.metadata.version, constrained: ($schema != null)}
+    }
+}
+
+def cmpl-purpose [] {
+    sqlx 'select name, model, description from purpose' | each {|x| {value: $x.name, description: $x.model} }
+}

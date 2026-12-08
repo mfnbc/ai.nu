@@ -41,6 +41,7 @@ export def --env hook-ai-assistant [] {
 
 export use call.nu *
 export use shortcut.nu *
+export use contract.nu *
 
 export use integration/ollama.nu *
 export use integration/local.nu *
