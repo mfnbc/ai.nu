@@ -23,3 +23,14 @@ handler call. Worth reporting upstream or opening a PR against fj0r/ai.nu.
 - `ai/clients/openai.nu` (`req`): the thinking switch is also sent as `chat_template_kwargs.enable_thinking`, the
   field llama.cpp's server reads (the top-level `enable_thinking` alone left Gemma 4 thinking into its content).
   Needed by biblexicon_builder's model passes (adjudication, rendering) against a local llama.cpp server.
+
+## Purposes (2026-12-08)
+
+- `ai/data.nu`: a `purpose` table (name, provider, model, temperature, max_tokens, description), created on an
+  existing database by `ensure-schema` (called from `call.nu`'s export-env); `session -u <purpose>` resolves it
+  (an explicit `-p`/`-m` still wins).
+- `ai/config.nu`: `ai-purpose` (list, with the model's thinking switch; no addresses), `ai-config-upsert-purpose`,
+  `ai-switch-purpose [--global]`, `ai-purpose-session` (a session record for scripts' `ai-send -s`).
+- `ai/call.nu`: `ai-do` and `ai-chat` take `--purpose(-u)`; `ai/completion.nu`: `cmpl-purpose`.
+- The purposes themselves live in the local database (`$nu.data-dir/openai.db`), not here: finder (little Gemma),
+  reasoner (Big Gemma), second-voice (gpt-oss, `can_disable 0`, effort low).

@@ -189,3 +189,50 @@ export def ai-switch-model [
 }
 
 
+
+# The purposes: what each model is for, with its provider and model (the provider's address is not shown).
+export def ai-purpose [] {
+    sqlx 'select u.name, u.provider, u.model, u.temperature, u.max_tokens, u.description,
+        m.has_thinking, m.can_disable, m.reasoning_effort
+        from purpose as u left join model as m on m.name = u.model order by u.name'
+}
+
+export def ai-config-upsert-purpose [
+    name?: string@cmpl-purpose
+    --delete
+] {
+    let input = $in
+    if ($name | is-empty) {
+        $input | default {}
+    } else {
+        sqlx $"select * from purpose where name = (Q $name)" | get -o 0 | default {name: $name}
+    }
+    | upsert-purpose --delete=$delete --action {|config|
+        let o = $in
+        if ($input | is-not-empty) {
+            $o
+        } else {
+            $o
+            | to yaml
+            | $"# ($config.pk | str join ', ') is the primary key, do not modify it\n($in)"
+            | block-edit $"upsert-purpose-XXXXXX.yaml"
+            | from yaml
+        }
+    }
+}
+
+# Point this session (and with --global the provider's default) at a purpose's provider, model and temperature.
+export def ai-switch-purpose [
+    name: string@cmpl-purpose
+    --global(-g)
+] {
+    let r = sqlx $"select * from purpose where name = (Q $name)" | get -o 0
+    if ($r | is-empty) { error make {msg: $"no purpose named ($name)"} }
+    ai-switch-provider --global=$global $r.provider $r.model | ignore
+    ai-switch-temperature --global=$global ($r.temperature | into string)
+}
+
+# A purpose's session record, for a script's own requests (ai-req, ai-send -s).
+export def ai-purpose-session [name: string@cmpl-purpose] {
+    session -u $name
+}

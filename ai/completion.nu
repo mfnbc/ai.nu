@@ -109,3 +109,8 @@ export def cmpl-temperature [] {
     let tr = ($s.temp_max - $s.temp_min) / 5
     0..5 | each { $in * $tr }
 }
+
+export def cmpl-purpose [] {
+    sqlx 'select name, model, description from purpose'
+    | each {|x| {value: $x.name, description: $"($x.model) · ($x.description)"} }
+}

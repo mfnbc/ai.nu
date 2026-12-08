@@ -166,6 +166,36 @@ export def --env init [] {
     }
 }
 
+# A purpose: what a model is for, by name (finder, reasoner, second-voice), so every shell and project asks for the
+# job, not the server and the model. Added to an existing database by ensure-schema (init only runs on a new one).
+const PURPOSE_TABLE = "CREATE TABLE IF NOT EXISTS purpose (
+    name TEXT PRIMARY KEY,
+    provider TEXT NOT NULL,
+    model TEXT NOT NULL,
+    temperature REAL DEFAULT 0,
+    max_tokens INTEGER DEFAULT 0,
+    description TEXT DEFAULT ''
+);"
+
+export def ensure-schema [] {
+    sqlx $PURPOSE_TABLE | ignore
+}
+
+export def upsert-purpose [--delete --action: closure] {
+    $in | table-upsert --action $action --delete=$delete {
+        table: purpose
+        pk: [name]
+        default: {
+            name: ''
+            provider: ''
+            model: ''
+            temperature: 0.0
+            max_tokens: 0
+            description: ''
+        }
+    }
+}
+
 export def make-session [] {
     sqlx "INSERT INTO sessions (provider, model, temperature)
         SELECT name, model_default, temp_default
@@ -174,9 +204,21 @@ export def make-session [] {
     | get id
 }
 
-export def session [-p:string -m:string] {
+export def session [-p:string -m:string -u:string] {
     mut o = sqlx $"select * from provider as p join sessions as s
         on p.name = s.provider where s.id = ($env.AI_SESSION);" | first
+    # a purpose names the provider, the model and the temperature; an explicit -p or -m still wins
+    mut p = $p
+    mut m = $m
+    if ($u | is-not-empty) {
+        let r = sqlx $"select * from purpose where name = (Q $u)" | get -o 0
+        if ($r | is-empty) { error make {msg: $"no purpose named ($u) \(ai-purpose lists them\)"} }
+        if ($p | is-empty) { $p = $r.provider }
+        if ($m | is-empty) { $m = $r.model }
+        $o.temperature = $r.temperature
+        $o.max_tokens = $r.max_tokens
+        $o.purpose = $u
+    }
     if ($p | is-not-empty) {
         let p = sqlx $"select * from provider where name = (Q $p)" | first
         $o = $o | merge $p

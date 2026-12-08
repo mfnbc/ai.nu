@@ -9,6 +9,7 @@ export use config.nu *
 export-env {
     $env.AI_PROMPTS = {}
     data init
+    data ensure-schema
     ai-new-session
 }
 
@@ -132,9 +133,10 @@ export def --env --wrapped ai-assistant [
 export def ai-chat [
     --provider(-p): string@cmpl-provider
     --model(-m): string@cmpl-models
+    --purpose(-u): string@cmpl-purpose
     --system: string@cmpl-system
 ] {
-    let s = data session -p $provider -m $model
+    let s = data session -p $provider -m $model -u $purpose
     let system = if ($system | is-empty) { '' } else {
         sqlx $"select system from prompt where name = '($system)'"
         | get 0.system
@@ -199,6 +201,7 @@ export def ai-do [
     --quiet(-q)
     --provider: string@cmpl-provider
     --model: string@cmpl-models
+    --purpose(-u): string@cmpl-purpose
     --function(-f): list<string>@cmpl-tools
     --prevent-func: closure
     --image(-i): string
@@ -207,7 +210,7 @@ export def ai-do [
     --debug
 ] {
     let input = $in
-    let s = data session -p $provider -m $model
+    let s = data session -p $provider -m $model -u $purpose
     let input = if ($input | is-empty) {
         if ($previous | is-not-empty) {
             sqlx $"select content from scratch where id = ($previous)" | get 0.content
