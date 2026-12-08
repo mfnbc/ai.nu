@@ -82,7 +82,7 @@ export def ai-config-upsert-prompt [
 ] {
     let input = $in
     if ($name | is-empty) {
-        {}
+        $input | default {}
     } else {
         sqlx $"select * from prompt where name = (Q $name)" | get -o 0
     }
@@ -106,7 +106,7 @@ export def ai-config-upsert-model [
 ] {
     let input = $in
     if ($name | is-empty) {
-        {}
+        $input | default {}
     } else {
         sqlx $"select * from model where name = (Q $name)" | get -o 0 | default {}
     }
@@ -235,4 +235,43 @@ export def ai-switch-purpose [
 # A purpose's session record, for a script's own requests (ai-req, ai-send -s).
 export def ai-purpose-session [name: string@cmpl-purpose] {
     session -u $name
+}
+
+# What each provider's server serves now (its /models), against ai.nu's tables: per model, whether the server has it
+# loaded, whether the model table knows it, and the purposes that use it; a purpose whose model the server no longer
+# lists comes back as `missing`, an unreachable server as `unreachable`. --apply adds the served models the model table
+# lacks (capabilities at their defaults, to be set with ai-config-upsert-model) and drops the rows of models no server
+# serves that no purpose uses.
+export def ai-discover [
+    provider?: string@cmpl-provider
+    --apply
+] {
+    let providers = sqlx 'select name, baseurl, api_key from provider'
+        | where {|p| ($provider | is-empty) or $p.name == $provider }
+    let known = sqlx 'select name from model' | get name
+    let purposes = sqlx 'select name, provider, model from purpose'
+    let served = $providers | par-each {|p|
+        let headers = if ($p.api_key | is-empty) or $p.api_key == 'none' { {} } else { {Authorization: $"Bearer ($p.api_key)"} }
+        let r = try { http get -H $headers -m 10sec $"($p.baseurl)/models" | get data } catch { null }
+        if $r == null {
+            [{provider: $p.name, model: '', status: unreachable, known: false, purposes: []}]
+        } else {
+            $r | each {|m| {provider: $p.name, model: $m.id, status: ($m.status?.value? | default served),
+                known: ($m.id in $known),
+                purposes: ($purposes | where provider == $p.name and model == $m.id | get name)} }
+        }
+    } | flatten | sort-by provider model
+    let reached = $served | where status != unreachable | get provider | uniq
+    let missing = $purposes
+        | where {|u| $u.provider in $reached and ($served | where provider == $u.provider and model == $u.model | is-empty) }
+        | each {|u| {provider: $u.provider, model: $u.model, status: missing, known: ($u.model in $known), purposes: [$u.name]} }
+    if $apply {
+        $served | where {|x| $x.model != '' and not $x.known } | get model | uniq | each {|m| {name: $m} | upsert-model --action {|_| $in } } | ignore
+        # a stale row: no reached server serves it and no purpose names it (only when every provider was asked)
+        if ($provider | is-empty) {
+            let live = $served | get model | append ($purposes | get model)
+            $known | where {|m| $m not-in $live } | each {|m| sqlx $"delete from model where name = (Q $m)" } | ignore
+        }
+    }
+    $served | append $missing
 }
