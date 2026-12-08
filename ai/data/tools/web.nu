@@ -69,6 +69,10 @@ export-env {
                   type: string
                   enum: ["txt", "markdown", "html"],
                   description: "Output format (default: txt)"
+                },
+                max_chars: {
+                  type: number,
+                  description: "Cut the page to this many characters (default 12000)"
                 }
               },
               required: [url]
@@ -82,15 +86,19 @@ export-env {
                 }
                 | load-env
             }
-            let r = http get -r -e $x.url
+            let r = http get -r -e -H {User-Agent: 'ai.nu web_fetch (nushell)'} $x.url
+            # text by lynx (the txt branch returned nothing); markdown by html2markdown where it is installed, else text
+            let text = {|| $r | ^lynx -dump -stdin -nolist -width=120 -assume_charset=utf-8 -display_charset=utf-8 }
             match $x.format? {
                 markdown | md => {
-                    $r | ^($env.HTML_TO_MARKDOWN? | default 'html2markdown')
+                    let conv = $env.HTML_TO_MARKDOWN? | default 'html2markdown'
+                    if (which $conv | is-not-empty) { $r | ^$conv } else { do $text }
                 }
                 html => { $r }
-                _ => {
-                }
+                _ => { do $text }
             }
+            # a page is cut to what a model's context can hold
+            | str substring 0..($x.max_chars? | default 12000)
         }
     }
 
@@ -160,6 +168,7 @@ export-env {
             }
         }
         handler: {|x, ctx|
+            if (which ddgr | is-empty) { error make {msg: "web_search needs ddgr (not installed); wiki_search searches Wiktionary and Wikipedia"} }
             let n = $x.num_results? | default 10
             let p = if ($ctx.proxy? | is-empty) {
                 []
@@ -167,6 +176,86 @@ export-env {
                 [--proxy $ctx.proxy]
             }
             ddgr --json query $x.query -n $n ...$p
+        }
+    }
+
+    # Wiktionary and Wikipedia by the MediaWiki search API (no key): titles, snippets and page URLs, for web_fetch.
+    ai-config-env-tools wiki_search {
+        context: {}
+        schema: {
+            description: "Search Wikipedia (topics; the default) or Wiktionary (words: etymology, cognates, senses in many languages) and return matching pages with a snippet; read one with wiki_page."
+            parameters: {
+                type: object
+                properties: {
+                    query: {type: string, description: "The search terms"}
+                    site: {type: string, enum: [wikipedia, wiktionary], description: "Which wiki (default wikipedia)"}
+                    num_results: {type: number, description: "How many results (default 8)"}
+                }
+                required: [query]
+            }
+        }
+        handler: {|x, ctx|
+            let site = $x.site? | default wikipedia
+            let host = $"https://en.($site).org"
+            let n = $x.num_results? | default 8
+            let q = $x.query | url encode
+            http get -H {User-Agent: 'ai.nu wiki_search (nushell)'} $"($host)/w/api.php?action=query&list=search&format=json&srlimit=($n)&srsearch=($q)"
+            | get query.search
+            | each {|r| {title: $r.title, url: $"($host)/wiki/($r.title | str replace -a ' ' '_' | url encode)", snippet: ($r.snippet | str replace -ar '<[^>]+>' '')} }
+        }
+    }
+
+    # A wiki page as its source text (wikitext: compact, and on Wiktionary the etymology and cognate templates).
+    ai-config-env-tools wiki_page {
+        context: {}
+        schema: {
+            description: "Read a Wikipedia or Wiktionary page by its title, as its source text (on Wiktionary: etymology, cognates and senses in every language section)."
+            parameters: {
+                type: object
+                properties: {
+                    title: {type: string, description: "The page title, as wiki_search gives it"}
+                    site: {type: string, enum: [wikipedia, wiktionary], description: "Which wiki (default wikipedia)"}
+                    max_chars: {type: number, description: "Cut the page to this many characters (default 12000)"}
+                }
+                required: [title]
+            }
+        }
+        handler: {|x, ctx|
+            let site = $x.site? | default wikipedia
+            let t = $x.title | str replace -a ' ' '_' | url encode
+            http get -r -H {User-Agent: 'ai.nu wiki_page (nushell)'} $"https://en.($site).org/w/index.php?title=($t)&action=raw"
+            | str substring 0..($x.max_chars? | default 12000)
+        }
+    }
+
+    # Scholarly works by OpenAlex (open, no key): title, year, venue, DOI, an open-access link and the abstract.
+    ai-config-env-tools scholar_search {
+        context: {}
+        schema: {
+            description: "Search scholarly papers and books (OpenAlex) and return title, year, venue, DOI, an open-access URL where there is one, and the abstract."
+            parameters: {
+                type: object
+                properties: {
+                    query: {type: string, description: "The search terms"}
+                    num_results: {type: number, description: "How many results (default 6)"}
+                }
+                required: [query]
+            }
+        }
+        handler: {|x, ctx|
+            let n = $x.num_results? | default 6
+            let q = $x.query | url encode
+            http get -H {User-Agent: 'ai.nu scholar_search (nushell)'} $"https://api.openalex.org/works?search=($q)&per-page=($n)"
+            | get results
+            | each {|w|
+                # OpenAlex gives the abstract as word → positions
+                let inv = $w.abstract_inverted_index? | default {}
+                let abstract = if ($inv | is-empty) { '' } else {
+                    $inv | transpose word pos | each {|p| $p.pos | each {|i| {i: $i, w: $p.word} } } | flatten | sort-by i | get w | str join ' ' | str substring 0..1500
+                }
+                {title: $w.title?, year: $w.publication_year?, venue: ($w.primary_location?.source?.display_name? | default ''),
+                 doi: ($w.doi? | default ''), open_access: ($w.open_access?.oa_url? | default ''), abstract: $abstract}
+            }
         }
     }
 }

@@ -42,3 +42,11 @@ handler call. Worth reporting upstream or opening a PR against fj0r/ai.nu.
   `ai-contract-load`, `-list`, `-prompt`, `-install`, `-check`, `-schema`, `-ask`; `ai-ask-batch` (a list of
   {system, user, tag?, schema?} by `--purpose` or a per-call `--url`/`--model`, retried, schema as response_format);
   `ai-json` (a model's answer as JSON). Moved from biblexicon_builder's contract.nu and model.nu.
+
+## Research tools (2026-12-08)
+
+- `ai/data/tools/web.nu`: `web_fetch` returns text by `lynx -dump` (its txt branch returned nothing), markdown by
+  html2markdown where installed, cut to `max_chars` (default 12000); `web_search` says plainly when `ddgr` is missing.
+- New: `wiki_search` (Wikipedia by default, or Wiktionary; MediaWiki search API, no key), `wiki_page` (a page's
+  wikitext: on Wiktionary the etymology and cognate templates), `scholar_search` (OpenAlex: title, year, venue, DOI,
+  open-access URL, abstract). All by Nushell's `http get`.
