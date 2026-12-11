@@ -3,12 +3,13 @@
 #
 # The contracts belong to their projects: each project carries its own (`<project>/contracts/*.toml`, or wherever it
 # says with --dir) as it carries its skills, and a contract improves by a new version, never by an edit that loses
-# the old answers' meaning: every answer records the contract's name and version. ai.nu holds only the means to make
-# and use them: load, check, the answer's JSON schema, install as a prompt, ask.
+# the old answers' meaning: every answer records the contract's name and version. ai.nu holds the means to make and
+# use them (load, check, the answer's JSON schema, install as a prompt, ask), and only the contracts that are about
+# ai.nu's own work (ai/data/contracts: coding under review), found after a project's own.
 #
-# The verb built is `Enrich`: a record in, the declared fields filled (`returns = "fields"`: only those; `"record"`:
-# the record echoed with them), checked against the declared enums and types. The model answers; the check says only
-# whether the answer has the shape.
+# Verbs: `Enrich`, a record in, the declared fields filled (`returns = "fields"`: only those; `"record"`: the record
+# echoed with them), checked against the declared enums and types (ai-contract-ask); `Investigate` and `Enact`, a task
+# run as a tool loop (ai-code). ai-task takes a task, picks the contract (or is told it) and runs it.
 #
 # Who answers: a purpose (--purpose finder, ai-purpose lists them), or a server and model given per call (--url,
 # --model), held in memory and never written to the provider table.
@@ -22,10 +23,18 @@ def contract-dir [dir?: string] {
     $dir | default ($env.AI_CONTRACTS? | default 'contracts') | path expand
 }
 
+# ai.nu's own contracts, found after the project's.
+const BUILTIN = (path self data/contracts)
+
+# Where contracts are looked for, in order: --dir (else $env.AI_CONTRACTS, else ./contracts), then ai.nu's own.
+export def contract-dirs [dir?: string] { [(contract-dir $dir) $BUILTIN] | uniq | where {|d| $d | path exists } }
+
 # A contract by name (rate-reading → <dir>/rate_reading.toml) or by path.
 export def ai-contract-load [name: string, --dir: string] {
+    let file = $"($name | str replace -a '-' '_').toml"
+    # the project's contract first, then ai.nu's own of that name
     let p = if ($name | str ends-with '.toml') { $name | path expand } else {
-        contract-dir $dir | path join $"($name | str replace -a '-' '_').toml"
+        contract-dirs $dir | each {|d| $d | path join $file } | where {|f| $f | path exists } | get -o 0 | default (contract-dir $dir | path join $file)
     }
     if not ($p | path exists) { error make {msg: $"no contract ($name) at ($p)"} }
     let c = open $p
@@ -39,14 +48,18 @@ export def ai-contract-load [name: string, --dir: string] {
     $c | insert path $p
 }
 
-# The contracts in a directory.
+# The contracts that can be used here: the project's (--dir, $env.AI_CONTRACTS or ./contracts), then ai.nu's own; a
+# project's contract shadows ai.nu's of the same name.
 export def ai-contract-list [--dir: string] {
-    glob (contract-dir $dir | path join '*.toml') | each {|p|
+    contract-dirs $dir | each {|d| glob ($d | path join '*.toml') | each {|p|
         let c = open $p
-        {name: $c.metadata.name, version: $c.metadata.version, verb: $c.action.verb,
-         description: $c.metadata.description, path: ($p | path basename)}
-    }
+        {name: $c.metadata.name, version: $c.metadata.version, verb: $c.action.verb, domain: ($c.role?.domain? | default ''),
+         description: $c.metadata.description, from: (if $d == $BUILTIN { 'ai.nu' } else { $d }), path: $p}
+    } } | flatten | uniq-by name
 }
+
+# Contract names, for completion.
+export def cmpl-contract [] { ai-contract-list | each {|c| {value: $c.name, description: $"($c.verb): ($c.description)"} } }
 
 # The contract as a prompt record (the prompt table: name, system, template, placeholder, description).
 export def ai-contract-prompt [c: record] {

@@ -7,7 +7,7 @@
 # <path>.proposed files. Nothing it does writes a project file. The session is saved; ai-code --resume answers it.
 use base.nu [ai-req ai-call]
 use config.nu [ai-purpose-session]
-use contract.nu [ai-contract-load]
+use contract.nu [ai-contract-load ai-contract-list ai-contract-ask ai-ask-batch ai-json cmpl-contract]
 use rag.nu [ai-rag-build]
 
 const CONTRACTS = (path self data/contracts)
@@ -218,5 +218,52 @@ export def ai-code-proposals [--dir(-d): path] {
         let f = ($p | str replace -r '\.proposed$' '')
         let d = if ($f | path exists) { do { ^diff -u $f $p } | complete | get stdout } else { $"new file\n(open --raw $p)" }
         {path: ($f | path relative-to $root), diff: $d}
+    }
+}
+
+# A task to the contract that fits it, the front door to ai.nu's contracts. Name the contract (-c), or let the finder
+# choose among those that can take this input: piped records go to an Enrich contract (one answer per record), a task
+# in words to an Investigate or Enact contract (a tool loop, ai-code). The choice is constrained to the contracts'
+# names, or none, with a reason, and printed before it runs; --pick only shows it. The project's contracts are found
+# first (--dir, $env.AI_CONTRACTS or ./contracts), then ai.nu's own.
+export def ai-task [
+    task: string = ''
+    --contract(-c): string@cmpl-contract
+    --dir: string                # where the project's contracts are
+    --pick                       # only show which contract would take it, and why
+    --purpose(-u): string = 'reasoner'   # who does the task (the contract's work)
+    --picker: string = 'finder'          # who chooses the contract
+    --project(-d): path          # the project an Investigate/Enact task works in (default: the current directory)
+    --files(-f): list<string> = []
+    --allow-run
+    --max-turns: int
+    --max-tokens: int = 600      # per answer, for Enrich
+] {
+    let records = $in
+    let piped = ($records != null)
+    if not $piped and $task == '' { error make {msg: "a task in words, or records piped in"} }
+    let eligible = (ai-contract-list --dir $dir | where {|c| if $piped { $c.verb == 'Enrich' } else { $c.verb in [Investigate Enact] } })
+    if ($eligible | is-empty) { error make {msg: $"no contract here takes (if $piped { 'records' } else { 'a task in words' })"} }
+    let chosen = if $contract != null {
+        let c = ($eligible | where name == $contract | get -o 0)
+        if $c == null { error make {msg: $"contract ($contract) is not here, or cannot take (if $piped { 'records' } else { 'a task in words' }): ($eligible | get name | str join ', ')"} }
+        $c | insert reason 'named'
+    } else {
+        let list = ($eligible | each {|c| $"- ($c.name) \(($c.verb), ($c.domain)\): ($c.description)" } | str join "\n")
+        let what = if $piped { $"Records like this one:\n($records | first | to json -r | str substring 0..<1500)\nTask: ($task)" } else { $"Task: ($task)" }
+        let schema = {type: object, properties: {contract: {type: string, enum: ($eligible | get name | append none)}, reason: {type: string}},
+                      required: [contract reason], additionalProperties: false}
+        let a = ([{system: "You route a task to the contract (a defined role and scope for a model) that fits it best. Answer none when none fits. Answer with JSON: {\"contract\": name, \"reason\": one sentence}.",
+                   user: $"Contracts:\n($list)\n\n($what)", tag: 'ai-task pick', schema: $schema}] | ai-ask-batch --purpose $picker --max-tokens 200 | first)
+        let r = ($a.content | ai-json)
+        if ($r.contract? | default none) == 'none' { error make {msg: $"no contract fits \(($r.reason? | default $a.error)\). Here: ($eligible | get name | str join ', ')"} }
+        $eligible | where name == $r.contract | first | insert reason ($r.reason? | default '')
+    }
+    print -e $"(ansi grey)contract: ($chosen.name) \(($chosen.verb), from ($chosen.from)\): ($chosen.reason)(ansi reset)"
+    if $pick { return ($chosen | select name verb from reason) }
+    if $chosen.verb == 'Enrich' {
+        $records | ai-contract-ask $chosen.path --purpose $purpose --max-tokens $max_tokens
+    } else {
+        (ai-code $task --contract $chosen.path --dir $project --files $files --purpose $purpose --max-turns $max_turns --allow-run=$allow_run)
     }
 }

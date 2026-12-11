@@ -112,3 +112,13 @@ handler call. Worth reporting upstream or opening a PR against fj0r/ai.nu.
   - the book's and contributor book's plugin chapters;
   - the standard's references.
 - The search tool's description now covers both corpora; the session's contract picks which.
+
+## ai-task: the front door to contracts (2026-12-11)
+
+- `ai/contract.nu`: contracts are found in the project's directory (--dir, `$env.AI_CONTRACTS`, else ./contracts),
+  then in ai.nu's own (`ai/data/contracts`). A project's contract shadows ai.nu's of the same name. `ai-contract-list`
+  lists both, with where each came from; `cmpl-contract` completes the names.
+- `ai/code.nu`: `ai-task`. Name the contract (-c), or the `finder` purpose picks one among the eligible contracts:
+  Enrich for piped records, Investigate/Enact for a task in words. Its answer is constrained to their names or none,
+  with a reason, and printed before it runs; `--pick` only shows it. It runs Enrich by ai-contract-ask, the others by
+  ai-code. Picking takes under a second.

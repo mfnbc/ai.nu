@@ -25,6 +25,9 @@ It never writes a project file. I decide what is applied.
 
 ## Brief
 
+`ai-task "<task>"` lets the finder pick the contract (`--pick` to see the choice), or name it with `-c`. `ai-code` is
+the same loop with the contract given.
+
 ```nu
 nu -c 'use ~/prj/ai.nu/ai *; ai-code "<task>" -d <project> -f [<files to show up front>]'
 ```
