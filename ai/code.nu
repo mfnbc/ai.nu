@@ -16,6 +16,10 @@ const DOCS_REPO = 'https://github.com/nushell/nushell.github.io.git'
 const LOOKUP_TOOLS = [search_nu_docs nu_help find_files read_file]
 # turns without a proposal after which an Enact session's tools close until it proposes
 const GATE_AFTER = 10
+# a session's size (its request as JSON, in characters; about 3.5 to a token) past which older tool results are trimmed,
+# under a 131,072-token context; the last tool results kept whole
+const CONTEXT_CHARS = 330000
+const KEEP_TOOL_RESULTS = 8
 
 # Build or update the `nushell` corpus. Only changed passages are embedded again, so it is cheap to rerun after a
 # Nushell upgrade or a docs pull.
@@ -213,6 +217,17 @@ export def ai-code [
         # list, so a call to a closed tool is refused below.
         let open = if not $enact { $tools } else if $step_turn >= $max - 1 { $tools | where {|t| $t | str starts-with 'propose' } } else if $gate > 0 and $unproposed >= $gate { $tools | where {|t| ($t | str starts-with 'propose') or $t in [read_file check_nu_syntax] } } else { $tools }
         $req = ($req | upsert tools ($fns | where {|f| $f.function.name in $open }))
+        # a session past its context budget keeps the last tool results whole and the older ones to their first lines (a
+        # file read whole fills a context; the model reads it again if it needs it)
+        if ($req | to json -r | str length) > $CONTEXT_CHARS {
+            let msgs = $req.messages
+            let tool_ix = ($msgs | enumerate | where {|m| $m.item.role? == tool } | get index)
+            let keep = ($tool_ix | last $KEEP_TOOL_RESULTS)
+            $req = ($req | upsert messages ($msgs | enumerate | each {|m|
+                if $m.item.role? == tool and $m.index not-in $keep and ($m.item.content | describe) == string and ($m.item.content | str length) > 600 {
+                    $m.item | upsert content $"($m.item.content | str substring 0..<400)\n[... trimmed: an earlier result, read again if needed]" } else { $m.item } }))
+            if not $quiet { print -e $"(ansi grey)[($turn)] context trimmed(ansi reset)" }
+        }
         let r = ($req | ai-call $s --quiet --tag $"ai-code ($contract)" --thinking $thinking)
         # a tool call written out as text (the chat template's markup in the answer) is no answer: send it back
         if ($r.tools? | is-empty) and (($r.content | default '') =~ '<tool_call>|<function=') {
