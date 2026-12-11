@@ -79,3 +79,13 @@ report in its order: security, correctness, maintainability, performance.
 - 2026-12-11, contract v4: adds nushell-style and nushell-usage, with an explicit order of precedence.
 - 2026-12-11: plugin work delegated too (nu-plugin-developer v1). On cargo_check's own first test, my code broke
   the `} else {` rule I had just given the coder, which says something about the rule's value.
+- 2026-12-11, second trial (`ai-code-log`, a 15-line spec), through `ai-task` (routed to nu-developer correctly):
+  - v4: 24 turns of searching two edge cases the docs can't settle (glob with no matches; `?` on a wrong type).
+  - v5 (edge cases are tried or coded both ways, not searched; the two facts as Lessons): 25 `run_nu`s, testing
+    piece by piece, never proposing. Its code worked by turn 21 and was lost.
+  - Notes from the loop in tool results (turns without a proposal, turns left) were ignored every time.
+  - v6 plus a gate in the loop (after 10 turns without a proposal, only proposing, reading and parse-checking stay
+    open; in the last two turns, only proposing): proposed at turn 11, correct on the real logs; the review round
+    via `--resume` took 3 turns. Gates move this model; notes don't.
+  - `check_nu_syntax` blamed the coder's line 1 for a problem inside an imported module, and called the file's
+    own defs unknown. Both fixed in the tool.

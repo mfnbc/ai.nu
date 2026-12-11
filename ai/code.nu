@@ -12,6 +12,10 @@ use rag.nu [ai-rag-build]
 
 const CONTRACTS = (path self data/contracts)
 const DOCS_REPO = 'https://github.com/nushell/nushell.github.io.git'
+# tools that only look things up: a run of turns using nothing else gets a note from the loop
+const LOOKUP_TOOLS = [search_nu_docs nu_help find_files read_file]
+# turns without a proposal after which an Enact session's tools close until it proposes
+const GATE_AFTER = 10
 
 # Build or update the `nushell` corpus. Only changed passages are embedded again, so it is cheap to rerun after a
 # Nushell upgrade or a docs pull.
@@ -70,7 +74,10 @@ export def ai-rag-nu-plugin [
     let ex = ($nu.cache-dir | path join ai-rag $"nushell-plugins-($v)")
     if not ($ex | path exists) {
         ^git clone -q --depth 1 --branch $v --filter=blob:none --sparse https://github.com/nushell/nushell.git $ex
-        do { cd $ex; ^git sparse-checkout set crates/nu_plugin_example crates/nu_plugin_custom_values crates/nu_plugin_formats } | complete | ignore
+    }
+    if not ($ex | path join crates nu_plugin_example | path exists) {
+        let r = (do { cd $ex; ^git sparse-checkout set crates/nu_plugin_example crates/nu_plugin_custom_values crates/nu_plugin_formats } | complete)
+        if $r.exit_code != 0 { error make {msg: $"sparse checkout of the example plugins failed in ($ex): ($r.stderr | str trim)"} }
     }
     let examples = (glob ($ex | path join crates '**/*.rs') | each {|f| let rel = ($f | path relative-to $ex)
         {source: $"nushell@($v)/($rel)", title: $"example › ($rel)", text: (open --raw $f)} })
@@ -185,23 +192,44 @@ export def ai-code [
     mut used = (if $resume != null { open $log | get -o tools | default [] } else { [] })
     mut answer = ''
     mut turn = 0
+    mut lookups = 0       # consecutive turns that only looked things up
+    mut unproposed = 0    # consecutive turns without a proposal (Enact)
+    let enact = ($c.action.verb == 'Enact')
     while $turn < $max {
         $turn += 1
+        # an Enact session that goes too long without proposing is gated: the tools close but for proposing (and, before
+        # the last two turns, reading and parse-checking) until it proposes. The server does not enforce the offered
+        # list, so a call to a closed tool is refused below.
+        let open = if not $enact { $tools } else if $turn >= $max - 1 { $tools | where {|t| $t | str starts-with 'propose' } } else if $unproposed >= $GATE_AFTER { $tools | where {|t| ($t | str starts-with 'propose') or $t in [read_file check_nu_syntax] } } else { $tools }
+        $req = ($req | upsert tools ($fns | where {|f| $f.function.name in $open }))
         let r = ($req | ai-call $s --quiet --tag $"ai-code ($contract)" --thinking $thinking)
         if ($r.tools? | is-empty) { $answer = ($r.content | default ''); break }
         $req = ($req | ai-req $s -r assistant ($r.content | default '') --tool-calls $r.tools)
-        for t in $r.tools {
-            let name = $t.function.name
-            let args = (try { $t.function.arguments | from json } catch { $t.function.arguments })
-            let out = if $name not-in $tools { $"Tool `($name)` is not available in this session." } else {
+        $lookups = if ($r.tools | all {|t| $t.function.name in $LOOKUP_TOOLS }) { $lookups + 1 } else { 0 }
+        let last = ($r.tools | length) - 1
+        for t in ($r.tools | enumerate) {
+            let name = $t.item.function.name
+            let args = (try { $t.item.function.arguments | from json } catch { $t.item.function.arguments })
+            let before = ($used | where {|u| $u.tool == $name and $u.args == $args } | get -o 0.turn)
+            let result = if $name not-in $tools { $"Tool `($name)` is not available in this session." } else if $name not-in $open {
+                $"Closed: `($name)` is closed until you propose \(($unproposed) turns without a proposal\). Open now: ($open | str join ', '). Propose your current version; the other tools reopen after it." } else {
                 try { do ($env.AI_TOOLS | get $name | get handler) $args {} | into string } catch {|e| $"Error: ($e.msg)" } }
             if not $quiet { print -e $"(ansi grey)[($turn)] ($name) ($args | to nuon | str substring 0..<160)(ansi reset)" }
-            $used ++= [{turn: $turn, tool: $name, args: $args, result: ($out | str substring 0..<400)}]
-            $req = ($req | ai-req $s -r tool $out --tool-call-id $t.id)
+            $used ++= [{turn: $turn, tool: $name, args: $args, result: ($result | str substring 0..<400)}]
+            # notes from the loop, on the turn's last result: a repeated call, a run of lookups, the turn limit
+            let notes = ([
+                (if $before != null { $"You made this exact call at turn ($before); its answer has not changed." })
+                (if $t.index == $last and $lookups >= 5 { $"($lookups) turns of lookups in a row. What the documentation has not settled by now, it will not: try it with run_nu if this session has it, otherwise write the code so that both outcomes are handled, and tell the reviewer. Then propose." })
+                (if $t.index == $last and $enact and $unproposed + 1 == $GATE_AFTER - 2 { $"($unproposed + 1) turns without a proposal; in two more, the tools close until you propose. Propose a complete first version and refine it by proposing again \(each proposal builds on the last\)." })
+                (if $t.index == $last and $enact and $turn == $max - 2 { "Two turns are left, and from the next one only the propose tools remain. Propose what you have, and say what is unsure." })
+            ] | compact)
+            let out = if ($notes | is-empty) { $result } else { $"($result)\n\n[Note from the loop: ($notes | str join ' ')]" }
+            $req = ($req | ai-req $s -r tool $out --tool-call-id $t.item.id)
         }
+        $unproposed = if ($r.tools | any {|t| $t.function.name | str starts-with 'propose' }) { 0 } else { $unproposed + 1 }
         {task: $task, dir: $root, contract: $"($c.metadata.name) v($c.metadata.version)", standards: ($standards | get source), model: $s.model, req: $req, tools: $used} | to nuon | save -f $log
     }
-    if $answer == '' { $answer = $"(stopped after ($max) turns without a final answer)" }
+    if $answer == '' { $answer = $"\(stopped after ($max) turns without a final answer\)" }
     let req_final = ($req | ai-req $s -r assistant $answer)
     {task: $task, dir: $root, contract: $"($c.metadata.name) v($c.metadata.version)", standards: ($standards | get source), model: $s.model, req: $req_final, tools: $used} | to nuon | save -f $log
     # the session's own proposals (its propose_* calls that were recorded)
@@ -219,6 +247,40 @@ export def ai-code-proposals [--dir(-d): path] {
         let d = if ($f | path exists) { do { ^diff -u $f $p } | complete | get stdout } else { $"new file\n(open --raw $p)" }
         {path: ($f | path relative-to $root), diff: $d}
     }
+}
+
+# The saved ai-code sessions (the .nuon files in the log directory), newest first: one row per session. Older logs
+# may lack fields (standards, and maybe others); a missing field is empty, not an error.
+export def ai-code-log [
+    --last(-n): int              # only the newest n sessions
+    --dir(-d): path              # only sessions whose project (dir) is this path
+] {
+    let dir = if $dir != null { $dir | path expand }
+    glob (log-dir | path join '*.nuon')
+    | where {|f| ($f | path parse | get stem) =~ '^\d{8}-\d{6}' }
+    | each {|f|
+        let s = (open $f)
+        if ($dir != null and ($s.dir? | default '') != $dir) { null } else {
+            let tools = ($s.tools? | default [])
+            let turns = ($tools | each {|t| $t.turn? } | compact)
+            let calls = ($tools | each {|t| $t.tool? } | compact | uniq --count
+                | reduce --fold {} {|it, acc| $acc | insert $it.value $it.count })
+            let proposed = ($tools | where {|t| $t.tool? in ['propose_edit' 'propose_write'] }
+                | each {|t| let a = ($t.args? | default null)
+                    if ($a | describe) =~ '^record' { $a.path? } else { null } }
+                | compact | uniq)
+            {when: ($f | path parse | get stem | str substring 0..<15 | into datetime --format '%Y%m%d-%H%M%S'),
+             task: ($s.task? | default '' | str substring 0..<80),
+             contract: ($s.contract? | default ''),
+             model: ($s.model? | default ''),
+             turns: (if ($turns | is-empty) { 0 } else { $turns | math max }),
+             calls: $calls,
+             proposed: $proposed,
+             log: $f}
+        } }
+    | compact
+    | sort-by when --reverse
+    | if $last != null { first $last } else { }
 }
 
 # A task to the contract that fits it, the front door to ai.nu's contracts. Name the contract (-c), or let the finder

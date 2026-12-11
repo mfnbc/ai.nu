@@ -19,24 +19,33 @@ def inside [p: string] {
 # The parser's diagnostics as "line N: message" with the line quoted, plus the names that would run as external
 # programs although no such program exists (an invented command parses as an external call, so the parser alone
 # misses it). "OK" when both are clean.
+# The parser's verdict on `code` (checked as a file of its own). With --near (the file it belongs to), it is checked in
+# that file's directory, so its `use` paths resolve, and the commands that file (or its proposal) defines count as known.
 export def nu-check [code: string, --near: string] {
     let dir = if $near != null and ($near | path dirname | path exists) { $near | path dirname } else { $nu.temp-dir? | default '/tmp' }
+    let defined = if $near == null { [] } else {
+        [$near $"($near).proposed"] | where {|f| $f | path exists } | each {|f| open --raw $f }
+            | parse --regex '(?m)^\s*(?:export\s+)?def\s+(?:--\w+\s+)*[\x27"]?([^\s\x27"\[]+)' | get capture0 | uniq }
     let f = (mktemp --tmpdir-path $dir --suffix .nu .ai-code-check-XXXXXXXX)
     $code | save -f --raw $f
     let r = (do { ^nu --no-config-file --ide-check 50 $f } | complete)
     rm -f $f
     let bytes = ($code | encode utf8)
     let lines = ($code | lines)
-    let diags = ($r.stdout | lines | each {|l| try { $l | from json } catch { null } } | compact
-        | where {|d| $d.type? == 'diagnostic' } | select severity message span | uniq
+    let found = ($r.stdout | lines | each {|l| try { $l | from json } catch { null } } | compact
+        | where {|d| $d.type? == 'diagnostic' } | select severity message span | uniq)
+    # spans past the end of the code are in the modules it imports: counted, not attributed to a line of it
+    let elsewhere = ($found | where {|d| $d.span.start >= ($code | encode utf8 | bytes length) } | length)
+    let diags = ($found | where {|d| $d.span.start < ($code | encode utf8 | bytes length) }
         | each {|d|
             let n = ($bytes | bytes at 0..<([$d.span.start ($bytes | length)] | math min) | decode utf-8 | lines | length | [$in 1] | math max)
             $"line ($n): ($d.severity): ($d.message)\n    ($lines | get -o ($n - 1) | default '' | str trim)" })
     let unknown = (try { ast --flatten $code } catch { [] } | where shape == shape_external | get content | uniq
-        | where {|c| not ($c | str starts-with '^') and (which $c | is-empty) })
+        | where {|c| not ($c | str starts-with '^') and $c not-in $defined and (which $c | is-empty) })
         | each {|c| $"`($c)` is not a Nushell command \(it would run as an external program, and none is installed\)" }
     let all = ($diags | append $unknown)
-    if ($all | is-empty) { 'OK' } else { $all | str join "\n" }
+    let note = if $elsewhere > 0 { [$"\(($elsewhere) problem\(s\) inside the modules this code imports, not in it\)"] } else { [] }
+    if ($all | is-empty) { ['OK'] | append $note | str join ' ' } else { $all | append $note | str join "\n" }
 }
 
 def ok-path [p: string] { let a = (inside $p); if $a == null { error make {msg: $"($p) is outside the working directory"} }; $a }

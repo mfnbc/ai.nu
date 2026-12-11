@@ -122,3 +122,18 @@ handler call. Worth reporting upstream or opening a PR against fj0r/ai.nu.
   Enrich for piped records, Investigate/Enact for a task in words. Its answer is constrained to their names or none,
   with a reason, and printed before it runs; `--pick` only shows it. It runs Enrich by ai-contract-ask, the others by
   ai-code. Picking takes under a second.
+
+## ai-code: a gate on turns without a proposal; ai-code-log
+
+- `ai-code`'s loop (Enact contracts): after `GATE_AFTER` (10) turns without a proposal, every tool but the propose
+  tools, read_file and check_nu_syntax is closed until it proposes; in the last two turns only the propose tools
+  remain. Calls to a closed tool are refused (the server does not enforce the offered list). Notes in the tool
+  results flag a repeated call, a run of five lookup-only turns, and the approaching gate.
+- `nu-check` (check_nu_syntax): diagnostics whose span lies past the checked code are inside the modules it imports
+  and are counted, not attributed to its line 1; with a path, the commands that file (or its proposal) defines are
+  known.
+- `ai-code-log [-n -d]`: the saved sessions, newest first (when, task, contract, model, turns, calls, proposed, log).
+  Proposed by the local model under nu-developer v6, reviewed.
+- nu-developer v5/v6: edge cases are tried (run_nu) or handled both ways, not searched; propose early, refine by
+  proposing again; Lessons on `glob` with no matches, `?` vs a wrong type, `reduce --fold`.
+- `ai-rag-nu-plugin`: the example plugins' sparse checkout reports its failure and repairs a partial clone.
