@@ -89,3 +89,9 @@ report in its order: security, correctness, maintainability, performance.
     via `--resume` took 3 turns. Gates move this model; notes don't.
   - `check_nu_syntax` blamed the coder's line 1 for a problem inside an imported module, and called the file's
     own defs unknown. Both fixed in the tool.
+- 2026-12-11, first plugin trial (`rag sources` in nu_plugin_ai_rag), through `ai-task` (routed to
+  nu-plugin-developer): compiled clean in 16 turns, about 2 minutes. It searched the API four times, checked the
+  file's existence before `open` (which would create an empty store), bound the filter as a parameter, and
+  labelled the error on the flag's span. The one flaw was my spec's (LIKE for a substring); the `--resume` fix took 4
+  turns. Real build, `plugin add`, and run on both corpora: all correct. The gate never fired: with a compiler in
+  the loop, it proposes early on its own.

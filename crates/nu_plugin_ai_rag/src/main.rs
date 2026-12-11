@@ -12,7 +12,7 @@ struct RagPlugin;
 
 impl Plugin for RagPlugin {
     fn version(&self) -> String { env!("CARGO_PKG_VERSION").into() }
-    fn commands(&self) -> Vec<Box<dyn PluginCommand<Plugin = Self>>> { vec![Box::new(Store), Box::new(Search), Box::new(Prune), Box::new(Shred)] }
+    fn commands(&self) -> Vec<Box<dyn PluginCommand<Plugin = Self>>> { vec![Box::new(Store), Box::new(Search), Box::new(Sources), Box::new(Prune), Box::new(Shred)] }
 }
 
 fn err(msg: impl ToString) -> LabeledError { LabeledError::new(msg.to_string()) }
@@ -118,6 +118,49 @@ impl SimplePluginCommand for Search {
             "score" => Value::float(s as f64, span), "id" => Value::string(id, span), "source" => Value::string(source, span),
             "title" => Value::string(title, span), "text" => Value::string(text, span),
         }, span)).collect();
+        Ok(Value::list(out, span))
+    }
+}
+
+struct Sources;
+
+impl SimplePluginCommand for Sources {
+    type Plugin = RagPlugin;
+    fn name(&self) -> &str { "rag sources" }
+    fn description(&self) -> &str {
+        "The distinct sources of a vector store with how many chunks each has, sorted by source."
+    }
+    fn signature(&self) -> Signature {
+        Signature::build("rag sources")
+            .input_output_type(Type::Nothing, Type::table())
+            .required_named("store", SyntaxShape::Filepath, "the store's SQLite file", None)
+            .named("like", SyntaxShape::String, "only sources containing this text", None)
+            .category(Category::Database)
+    }
+    fn run(&self, _: &RagPlugin, _: &EngineInterface, call: &EvaluatedCall, _input: &Value) -> Result<Value, LabeledError> {
+        let store: Value = call.get_flag("store")?.ok_or_else(|| err("--store is required"))?;
+        let path: String = store.coerce_string().map_err(err)?;
+        // never open() an absent file: that would create an empty store and answer with an empty table
+        if !std::path::Path::new(&path).exists() {
+            return Err(err(format!("no store at {path}")).with_label("no such store", store.span()));
+        }
+        let like: Option<String> = call.get_flag("like")?;
+        let c = open(&path)?;
+        let span: Span = call.head;
+        // instr(), not LIKE: a literal substring, no wildcards and no case folding; the filter is a bound parameter,
+        // never formatted into the SQL, and NULL means "no filter"
+        let sql = "SELECT source, COUNT(*) FROM chunk WHERE ?1 IS NULL OR instr(source, ?1) > 0 GROUP BY source ORDER BY source";
+        let mut st = c.prepare(sql).map_err(err)?;
+        let mut rows = st.query(rusqlite::params![like.as_deref()]).map_err(err)?;
+        let mut out = Vec::new();
+        while let Some(r) = rows.next().map_err(err)? {
+            let source: String = r.get(0).map_err(err)?;
+            let passages: i64 = r.get(1).map_err(err)?;
+            out.push(Value::record(record! {
+                "source" => Value::string(source, span),
+                "passages" => Value::int(passages, span),
+            }, span));
+        }
         Ok(Value::list(out, span))
     }
 }
