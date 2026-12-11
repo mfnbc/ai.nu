@@ -212,6 +212,12 @@ export def ai-code [
         let open = if not $enact { $tools } else if $step_turn >= $max - 1 { $tools | where {|t| $t | str starts-with 'propose' } } else if $unproposed >= $GATE_AFTER { $tools | where {|t| ($t | str starts-with 'propose') or $t in [read_file check_nu_syntax] } } else { $tools }
         $req = ($req | upsert tools ($fns | where {|f| $f.function.name in $open }))
         let r = ($req | ai-call $s --quiet --tag $"ai-code ($contract)" --thinking $thinking)
+        # a tool call written out as text (the chat template's markup in the answer) is no answer: send it back
+        if ($r.tools? | is-empty) and (($r.content | default '') =~ '<tool_call>|<function=') {
+            $req = ($req | ai-req $s -r assistant ($r.content | default '') | ai-req $s -r user "That tool call was written as text, so it was not made. Make it as a tool call.")
+            if not $quiet { print -e $"(ansi grey)[($turn)] a tool call written as text: sent back(ansi reset)" }
+            continue
+        }
         if ($r.tools? | is-empty) {
             $answers ++= [($r.content | default '')]
             if $step + 1 >= $n { $answer = ($r.content | default ''); break }
