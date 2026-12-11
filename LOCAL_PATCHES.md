@@ -79,3 +79,14 @@ handler call. Worth reporting upstream or opening a PR against fj0r/ai.nu.
 - `ai/data/contracts/nu_developer.toml`: the coding contract (Enact), with a Lessons section kept by the reviewer.
 - `ai/contract.nu`: contracts may declare Investigate and Enact (run by ai-code); ai-contract-ask stays Enrich.
 - `.claude/skills/ai-code/SKILL.md`: the reviewer's side (when to delegate, brief, review, tune).
+
+## Coding standards (2026-12-11)
+
+- A contract may declare `[[standards]]` (repository, file, sections, reference globs). ai-code adds those sections to
+  the instructions as they are upstream, recording the revision in the session log; ai-rag-nushell puts the reference
+  files in the `nushell` corpus (search_nu_docs takes `source`, e.g. `nushell-craft`). Checkouts in
+  `$nu.data-dir/ai-standards`, pulled by `ai-standards-update`.
+- nu-developer (v3) follows hustcer/nushell-craft's nushell-pro (MIT): its Cross-Cutting Guardrails, Review Order and
+  Validation. The same checkout is linked as a Claude skill (`~/.claude/skills/nushell-pro`), so the reviewer holds
+  the coder to the standard it was given.
+- check_nu_syntax's scratch file comes from `mktemp`, as the standard asks.

@@ -6,7 +6,7 @@
 
 [metadata]
 name = "nu-developer"
-version = 2
+version = 3
 description = "Write and change Nushell code under review: documentation and parser checked, changes proposed, never applied"
 
 [role]
@@ -18,6 +18,15 @@ verb = "Enact"
 tools = ["search_nu_docs", "nu_help", "check_nu_syntax", "find_files", "read_file", "propose_edit", "propose_write", "run_nu"]
 max_iterations = 24
 corpus = "nushell"
+
+# Standards followed as they are upstream: ai-code adds these sections of the file (from ai.nu's checkout, updated by
+# ai-standards-update) to the instructions, and ai-rag-nushell puts the repository's references in the corpus.
+[[standards]]
+name = "nushell-pro"
+repo = "https://github.com/hustcer/nushell-craft"
+file = "SKILL.md"
+references = ["SKILL.md", "references/**/*.md"]
+sections = ["Cross-Cutting Guardrails", "Review Order", "Validation"]
 
 [prompt]
 system = '''
@@ -50,12 +59,18 @@ Style
 - Nushell only: no bash, sed, awk, jq or Python in the code you propose.
 - Small, complete changes. Do not rewrite what the task does not touch.
 
+Standards
+The standards appended below are binding. Where they and the Lessons differ, the standards win and the reviewer
+should be told. Their reference files are searchable: search_nu_docs with source set to the standard's repository
+name (e.g. "nushell-craft").
+
 Lessons (from review)
 - Inside $"..." a parenthesis interpolates: write \( and \) for literal parentheses.
 - `open` parses a file by its extension (.md, .json, .toml, .csv, ...); `open --raw` for the text.
 - A call that spans lines must be wrapped in parentheses.
 - `else` goes on the same line as the closing brace of its `if` (`} else {`); on a line of its own it is a command that does not exist.
-- A missing field is an error before `default` sees it: write $r.field? | default x.
+- A missing field is an error before `default` sees it: write $r.field? | default x. A fallback that should only be
+  computed when needed goes in a closure: default { ... }.
 - `uniq-by` takes column names, not a closure.
 - Deprecated in this version: `str downcase`/`str upcase` (use `str lowercase`/`str uppercase`).
 '''

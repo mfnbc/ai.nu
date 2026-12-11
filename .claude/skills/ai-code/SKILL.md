@@ -34,6 +34,10 @@ nu -c 'use ~/prj/ai.nu/ai *; ai-code "<task>" -d <project> -f [<files to show up
 
 ## Review
 
+Review against nushell-pro (the `nushell-pro` skill, hustcer/nushell-craft). The coder is given its guardrails, so
+report in its order: security, correctness, maintainability, performance.
+
+
 1. Diff each proposal: `ai-code-proposals -d <project>` (each `.proposed` against its file), or `diff -u f f.proposed`.
 2. Check it as I would my own code: run it on real data, run the project's tests.
 3. Then either:
@@ -44,6 +48,9 @@ nu -c 'use ~/prj/ai.nu/ai *; ai-code "<task>" -d <project> -f [<files to show up
 4. Commit under the project's own rules. The commit says the code was proposed by the local model and reviewed.
 
 ## Tuning
+
+- Where nushell-pro already says it, don't add a Lesson; point the coder at the standard. Lessons are for what the
+  standard doesn't cover, or what the coder keeps missing anyway.
 
 - A mistake it makes twice becomes a rule in the Lessons section of `ai/data/contracts/nu_developer.toml`.
   Raise `version`, and record the change below.
@@ -60,3 +67,4 @@ nu -c 'use ~/prj/ai.nu/ai *; ai-code "<task>" -d <project> -f [<files to show up
   - `--resume` with one review note gave the corrected proposal in 3 turns.
 - 2026-12-11, contract v2: added the `} else {` rule. I had made that slip myself in ai-rag-build, and it fits the
   contract's other parse traps.
+- 2026-12-11, contract v3: follows nushell-pro. Its `default { ... }` rule refined my Lesson on `default`.

@@ -38,13 +38,19 @@ export def ai-rag-nushell [
         | each {|f| let b = ($f | path basename)
             {source: $"nushell.github.io/blog/($b)", title: $"Release notes ($b | parse -r 'nushell_v?(?<v>[\d_]+)' | get -o 0.v | default '' | str replace -a '_' '.')",
              text: (open --raw $f | strip-frontmatter)} })
+    # the reference files of the coding contract's standards (nushell-craft's nushell-pro), under the repository's name
+    let standards = (ai-contract-load nu-developer --dir $CONTRACTS | get -o standards | default [] | each {|st|
+        let d = (standard-checkout $st.repo)
+        let name = ($d | path basename)
+        $st.references? | default [$st.file] | each {|g| glob ($d | path join $g) } | flatten | uniq | each {|f| let rel = ($f | path relative-to $d)
+            {source: $"($name)/($rel)", title: $"($name) › ($rel | path parse | get stem)", text: (open --raw $f | strip-frontmatter)} } } | flatten)
     let v = (version | get version)
     # every command this Nushell knows, its registered plugins' included
     let help = (help commands | get name | each {|c|
         try { {source: $"nu ($v) help: ($c)", title: $"help ($c)", text: (help ...($c | split row ' ') | ansi strip)} } catch { null } } | compact)
-    print -e $"nushell corpus: ($docs | length) pages, ($notes | length) release notes since ($since), ($help | length) commands' help \(nu ($v)\)"
-    $docs | append $notes | append $help
-        | ai-rag-build nushell --purpose $purpose --batch $batch --description $"Nushell ($v): help for every installed command; the book, cookbook and language guide; release notes since ($since)"
+    print -e $"nushell corpus: ($docs | length) pages, ($notes | length) release notes since ($since), ($help | length) commands' help \(nu ($v)\), ($standards | length) standards' references"
+    $docs | append $notes | append $help | append $standards
+        | ai-rag-build nushell --purpose $purpose --batch $batch --description $"Nushell ($v): help for every installed command; the book, cookbook and language guide; release notes since ($since); the coding standards' references"
 }
 
 def strip-frontmatter [] { $in | str replace -r '(?s)\A---\n.*?\n---\n' '' }
@@ -53,6 +59,37 @@ def strip-frontmatter [] { $in | str replace -r '(?s)\A---\n.*?\n---\n' '' }
 def doc-title [f: string] {
     let dir = ($f | path dirname | path basename)
     if (open --raw $f | lines | any {|l| $l starts-with '# ' }) { $dir } else { $"($dir) › ($f | path parse | get stem)" }
+}
+
+# Standards (style guides kept by others, e.g. hustcer/nushell-craft's nushell-pro): checkouts in
+# $nu.data-dir/ai-standards, followed as they are upstream.
+export def ai-standards-dir [] { $nu.data-dir | path join ai-standards }
+
+def standard-checkout [repo: string] {
+    let d = (ai-standards-dir | path join ($repo | path basename | str replace -r '\.git$' ''))
+    if not ($d | path exists) { mkdir (ai-standards-dir); ^git clone -q --depth 1 $repo $d }
+    $d
+}
+
+# Pull every standard's checkout; returns each with its revision.
+export def ai-standards-update [] {
+    let d = (ai-standards-dir)
+    if not ($d | path exists) { return [] }
+    ls $d | where type == dir | get name | each {|r|
+        do { cd $r; ^git pull -q --ff-only } | complete | ignore
+        {name: ($r | path basename), revision: (do { cd $r; ^git rev-parse --short HEAD } | complete | get stdout | str trim)} }
+}
+
+# A standard's text for the instructions: the named `## ` sections of its file, with where it came from.
+def standard-text [st: record] {
+    let d = (standard-checkout $st.repo)
+    let rev = (do { cd $d; ^git rev-parse --short HEAD } | complete | get stdout | str trim)
+    let md = (open --raw ($d | path join $st.file))
+    let want = ($st.sections? | default [])
+    let parts = ($md | split row -r '(?m)^(?=## )' | where {|p| ($p | str starts-with '## ') and (
+        ($want | is-empty) or (($p | lines | first | str replace '## ' '' | str trim) in $want)) })
+    let repo = ($st.repo | str replace -r '^https://github.com/' '')
+    {name: $st.name, source: $"($repo)@($rev)", text: ($"# Standard: ($st.name) \(($repo) @ ($rev)\)\n\n" + ($parts | str join "\n"))}
 }
 
 def log-dir [] { $nu.data-dir | path join ai-code }
@@ -90,6 +127,8 @@ export def ai-code [
     # the opening: the task, the project's place, the files asked for
     let shown = ($files | each {|f| let p = ($root | path join $f)
         if ($p | path exists) { $"### ($f)\n```\n(open --raw $p)\n```" } else { $"### ($f) \(does not exist yet\)" } } | str join "\n\n")
+    let standards = ($c.standards? | default [] | each {|st| standard-text $st })
+    let system = ([$c.prompt.system] | append ($standards | get text) | str join "\n\n")
     let opening = ([$"Working directory: ($root)" $"Task: ($task)"] | append (if $shown != '' { [$"Files:\n\n($shown)"] } else { [] }) | str join "\n\n")
     let fns = ($tools | each {|t| $env.AI_TOOLS | get -o $t | get -o schema | if $in == null { null } else { {type: function, function: ($in | select name description parameters)} } } | compact)
     let log = if $resume != null { $resume | path expand } else {
@@ -98,7 +137,7 @@ export def ai-code [
         let prev = (open $log)
         $prev.req | ai-req $s -r user $task
     } else {
-        null | ai-req $s | ai-req $s -r system $c.prompt.system | ai-req $s -r user $opening
+        null | ai-req $s | ai-req $s -r system $system | ai-req $s -r user $opening
     } | upsert tools $fns | upsert tool_choice auto
     mut used = (if $resume != null { open $log | get -o tools | default [] } else { [] })
     mut answer = ''
@@ -117,11 +156,11 @@ export def ai-code [
             $used ++= [{turn: $turn, tool: $name, args: $args, result: ($out | str substring 0..<400)}]
             $req = ($req | ai-req $s -r tool $out --tool-call-id $t.id)
         }
-        {task: $task, dir: $root, contract: $"($c.metadata.name) v($c.metadata.version)", model: $s.model, req: $req, tools: $used} | to nuon | save -f $log
+        {task: $task, dir: $root, contract: $"($c.metadata.name) v($c.metadata.version)", standards: ($standards | get source), model: $s.model, req: $req, tools: $used} | to nuon | save -f $log
     }
     if $answer == '' { $answer = $"(stopped after ($max) turns without a final answer)" }
     let req_final = ($req | ai-req $s -r assistant $answer)
-    {task: $task, dir: $root, contract: $"($c.metadata.name) v($c.metadata.version)", model: $s.model, req: $req_final, tools: $used} | to nuon | save -f $log
+    {task: $task, dir: $root, contract: $"($c.metadata.name) v($c.metadata.version)", standards: ($standards | get source), model: $s.model, req: $req_final, tools: $used} | to nuon | save -f $log
     # the session's own proposals (its propose_* calls that were recorded)
     let proposals = ($used | where {|u| ($u.tool | str starts-with 'propose') and ($u.result | str starts-with 'Proposal recorded') }
         | get args.path | uniq | each {|p| {path: $p, proposed: $"($p).proposed", new: (not ($root | path join $p | path exists))} })

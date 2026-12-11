@@ -21,7 +21,7 @@ def inside [p: string] {
 # misses it). "OK" when both are clean.
 export def nu-check [code: string, --near: string] {
     let dir = if $near != null and ($near | path dirname | path exists) { $near | path dirname } else { $nu.temp-dir? | default '/tmp' }
-    let f = ($dir | path join $".ai-code-check-(random chars -l 8).nu")
+    let f = (mktemp --tmpdir-path $dir --suffix .nu .ai-code-check-XXXXXXXX)
     $code | save -f --raw $f
     let r = (do { ^nu --no-config-file --ide-check 50 $f } | complete)
     rm -f $f
@@ -48,10 +48,11 @@ export-env {
             parameters: {type: object, properties: {
                 query: {type: string, description: "What you want to do or know, in plain words (e.g. 'parse a CSV string into a table', 'optional cell path access')"}
                 k: {type: integer, description: "How many passages (default 5)"}
+                source: {type: string, description: "(Optional) only passages whose source contains this, e.g. 'nushell-craft' (the coding standard), 'help:' (command help), 'book', 'blog' (release notes)"}
             }, required: [query]}
         }
         handler: {|x, ctx|
-            ai-rag-search ($env.AI_CODE_CORPUS? | default nushell) $x.query -k ($x.k? | default 5)
+            ai-rag-search ($env.AI_CODE_CORPUS? | default nushell) $x.query -k ($x.k? | default 5) --source ($x.source? | default null)
                 | each {|h| $"## ($h.title)  \(($h.source), score ($h.score | math round -p 3)\)\n($h.text)" } | str join "\n\n---\n\n"
         }
     }
