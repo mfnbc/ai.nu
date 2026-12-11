@@ -90,3 +90,9 @@ handler call. Worth reporting upstream or opening a PR against fj0r/ai.nu.
   Validation. The same checkout is linked as a Claude skill (`~/.claude/skills/nushell-pro`), so the reviewer holds
   the coder to the standard it was given.
 - check_nu_syntax's scratch file comes from `mktemp`, as the standard asks.
+- nu-developer v4 adds nushell-prophet/nushell-skills' nushell-style (agent tips, command choices, quoting, pipeline
+  principles) and YPares/agent-skills' nushell-usage (critical distinctions), both MIT. The contract states the
+  precedence: nushell-pro on correctness and security, then a file's own style, then nushell-style, then
+  nushell-usage. A section name ending in `*` takes every section beginning with it. All three repositories'
+  references go in the corpus. Linked as Claude skills too: nushell-style, nushell-usage, and nushell-plugin-builder
+  (YPares, for the Rust plugins, which stay the reviewer's work).

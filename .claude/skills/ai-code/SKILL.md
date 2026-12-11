@@ -34,7 +34,9 @@ nu -c 'use ~/prj/ai.nu/ai *; ai-code "<task>" -d <project> -f [<files to show up
 
 ## Review
 
-Review against nushell-pro (the `nushell-pro` skill, hustcer/nushell-craft). The coder is given its guardrails, so
+Review against the coder's standards, which are also my skills: nushell-pro (hustcer/nushell-craft) on correctness
+and security, then the file's own style, then nushell-style (nushell-prophet/nushell-skills), then nushell-usage
+(YPares/agent-skills). The coder is given its guardrails, so
 report in its order: security, correctness, maintainability, performance.
 
 
@@ -68,3 +70,4 @@ report in its order: security, correctness, maintainability, performance.
 - 2026-12-11, contract v2: added the `} else {` rule. I had made that slip myself in ai-rag-build, and it fits the
   contract's other parse traps.
 - 2026-12-11, contract v3: follows nushell-pro. Its `default { ... }` rule refined my Lesson on `default`.
+- 2026-12-11, contract v4: adds nushell-style and nushell-usage, with an explicit order of precedence.

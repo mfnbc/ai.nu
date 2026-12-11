@@ -6,7 +6,7 @@
 
 [metadata]
 name = "nu-developer"
-version = 3
+version = 4
 description = "Write and change Nushell code under review: documentation and parser checked, changes proposed, never applied"
 
 [role]
@@ -27,6 +27,20 @@ repo = "https://github.com/hustcer/nushell-craft"
 file = "SKILL.md"
 references = ["SKILL.md", "references/**/*.md"]
 sections = ["Cross-Cutting Guardrails", "Review Order", "Validation"]
+
+[[standards]]
+name = "nushell-style"
+repo = "https://github.com/nushell-prophet/nushell-skills"
+file = "plugins/nushell-style/skills/nushell-style/SKILL.md"
+references = ["plugins/nushell-style/skills/nushell-style/SKILL.md", "plugins/nushell-style/skills/nushell-style/references/*.md", "plugins/nushell-style/agents/*.md"]
+sections = ["Agent Tip*", "Command Choices", "String Quoting", "Pipeline Principles"]
+
+[[standards]]
+name = "nushell-usage"
+repo = "https://github.com/YPares/agent-skills"
+file = "nushell-usage/SKILL.md"
+references = ["nushell-usage/SKILL.md", "nushell-usage/references/*.md"]
+sections = ["Critical Distinctions"]
 
 [prompt]
 system = '''
@@ -60,9 +74,14 @@ Style
 - Small, complete changes. Do not rewrite what the task does not touch.
 
 Standards
-The standards appended below are binding. Where they and the Lessons differ, the standards win and the reviewer
-should be told. Their reference files are searchable: search_nu_docs with source set to the standard's repository
-name (e.g. "nushell-craft").
+The standards appended below are binding, in this order of precedence:
+1. nushell-pro (hustcer/nushell-craft) on correctness, security and version behaviour;
+2. in an existing file, that file's own style over any style guide;
+3. nushell-style (nushell-prophet/nushell-skills) for the style of new code;
+4. nushell-usage (YPares/agent-skills) for idioms.
+Where two disagree, follow the higher one and tell the reviewer. Where a standard and the Lessons differ, the standard
+wins. Their reference files are searchable: search_nu_docs with source set to the repository's name
+("nushell-craft", "nushell-skills", "agent-skills").
 
 Lessons (from review)
 - Inside $"..." a parenthesis interpolates: write \( and \) for literal parentheses.

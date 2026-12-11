@@ -86,8 +86,11 @@ def standard-text [st: record] {
     let rev = (do { cd $d; ^git rev-parse --short HEAD } | complete | get stdout | str trim)
     let md = (open --raw ($d | path join $st.file))
     let want = ($st.sections? | default [])
-    let parts = ($md | split row -r '(?m)^(?=## )' | where {|p| ($p | str starts-with '## ') and (
-        ($want | is-empty) or (($p | lines | first | str replace '## ' '' | str trim) in $want)) })
+    # a wanted name ending in * takes every section whose heading begins with the rest ("Agent Tip*")
+    let parts = ($md | split row -r '(?m)^(?=## )' | where {|p|
+        let h = ($p | lines | first | str replace '## ' '' | str trim)
+        ($p | str starts-with '## ') and (($want | is-empty) or ($want | any {|w|
+            if ($w | str ends-with '*') { $h | str starts-with ($w | str trim -r -c '*') } else { $h == $w } })) })
     let repo = ($st.repo | str replace -r '^https://github.com/' '')
     {name: $st.name, source: $"($repo)@($rev)", text: ($"# Standard: ($st.name) \(($repo) @ ($rev)\)\n\n" + ($parts | str join "\n"))}
 }
