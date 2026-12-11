@@ -6,6 +6,7 @@
 # refused. run_nu runs code only when $env.AI_CODE_ALLOW_RUN is true.
 use ../../config.nu *
 use ../../rag.nu [ai-rag-search]
+use scratch.nu proposal-scratch
 
 def code-dir [] { $env.AI_CODE_DIR? | default (pwd) | path expand }
 
@@ -169,12 +170,13 @@ export-env {
     }
     ai-config-env-tools run_nu {
         schema: {
-            description: "Run a Nushell snippet in the working directory and see its output (time limit 60 s). For trying code on sample data; never to change project files (propose changes instead)."
+            description: "Run Nushell in a copy of the working directory WITH your proposals applied (each <path>.proposed laid over its file), and see the output (time limit 60 s). Use it to try what you proposed: e.g. `use ai/code.nu *; my-command --flag x` runs your proposed version on the project's real data. Files over 64 MB are not in the copy: reach them by absolute path. Not for changing anything (propose changes instead)."
             parameters: {type: object, properties: {code: {type: string, description: "The Nushell code; its last value is printed"}}, required: [code]}
         }
         handler: {|x, ctx|
             if not ($env.AI_CODE_ALLOW_RUN? | default false) { return "Running code is not allowed in this session." }
-            let r = (do { cd (code-dir); ^timeout 60 nu -c $x.code } | complete)
+            let sc = (proposal-scratch (code-dir) run)
+            let r = (do { cd $sc.path; ^timeout 60 nu -c $x.code } | complete)
             let out = ($r.stdout | ansi strip | str substring 0..<4000)
             let err = ($r.stderr | ansi strip | str substring 0..<3000)
             if $r.exit_code == 0 { $out } else { $"exit ($r.exit_code)\n($err)\n($out)" }

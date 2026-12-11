@@ -32,10 +32,16 @@ the same loop with the contract given.
 nu -c 'use ~/prj/ai.nu/ai *; ai-code "<task>" -d <project> -f [<files to show up front>]'
 ```
 
-- The task states names, inputs and outputs (types), where the code goes, and constraints, as a specification.
-  Give an example call and its expected result when the behaviour isn't obvious.
+- Brief in steps, not all at once: the task is the goal in a sentence or two, and `-s [...]` gives the work in order,
+  smallest real version first, then one piece per step (a flag, an edge case, the error handling). Each step is
+  given when the last is answered, in the same session. The model works in small attempts (contract v7): propose,
+  try, learn, extend. Everything at once makes it over-verify and stall.
+- Each step states names, inputs and outputs (types) as a specification. Give an example call and its expected
+  result when the behaviour isn't obvious.
 - `-f` puts files in front of the model, so it needn't search for them.
-- `--allow-run` lets it try snippets in the project (`run_nu`). Use it only when nothing it might run can change data.
+- `--allow-run` lets it run its proposals (`run_nu`, in a scratch copy of the project with the proposals applied). The
+  project's files are safe; what the code reaches by absolute path ($nu.data-dir, a database elsewhere) is not, so
+  allow it when nothing the task touches writes outside the project.
 - A long task goes in a background Bash call. Its log is in `$nu.data-dir/ai-code/`.
 
 ## Review

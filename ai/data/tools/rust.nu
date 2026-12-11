@@ -3,6 +3,7 @@
 # (or cargo test, when the session allows running code) there. The build shares the crate's own target directory,
 # so dependencies stay compiled; check and test builds never touch the release binaries a shell has registered.
 use ../../config.nu *
+use scratch.nu proposal-scratch
 
 def code-dir [] { $env.AI_CODE_DIR? | default (pwd) | path expand }
 
@@ -22,23 +23,14 @@ export-env {
             if not ($dir | path join Cargo.toml | path exists) { return $"No Cargo.toml in ($x.crate)" }
             let tests = ($x.tests? | default false)
             if $tests and not ($env.AI_CODE_ALLOW_RUN? | default false) { return "Running tests is not allowed in this session; cargo_check without tests compiles only." }
-            let name = ($dir | path basename)
-            let scratch = ($nu.cache-dir | path join ai-code check $"($name)-($dir | hash sha256 | str substring 0..<10)")
-            mkdir $scratch
-            ^rsync -a --delete --exclude target --exclude .git --exclude '*.proposed' $"($dir)/" $"($scratch)/"
-            # the proposals over their files
-            let props = (cd $dir; glob '**/*.proposed' --exclude [target/** .git/**])
-            for p in $props {
-                let rel = ($p | path relative-to $dir | str replace -r '\.proposed$' '')
-                mkdir ($scratch | path join $rel | path dirname)
-                cp -f $p ($scratch | path join $rel)
-            }
+            let sc = (proposal-scratch $dir check)
+            let scratch = $sc.path
             let cmd = if $tests { [test --message-format short] } else { [check --all-targets --message-format short] }
             let r = (with-env {CARGO_TARGET_DIR: ($dir | path join target)} { do { cd $scratch; ^timeout 900 cargo ...$cmd } | complete })
             # the diagnostics (cargo writes them to stderr), without the progress lines
             let diag = ($r.stderr | ansi strip | lines | where {|l| not ($l =~ '^\s*(Compiling|Checking|Finished|Running|Blocking|Updating|Locking|Downloaded|Downloading)\b') }
                 | str join "\n" | str trim)
-            let applied = if ($props | is-empty) { 'no proposals' } else { $"($props | length) proposal\(s\) applied" }
+            let applied = if $sc.proposals == 0 { 'no proposals' } else { $"($sc.proposals) proposal\(s\) applied" }
             let results = ($r.stdout | ansi strip | lines | where {|l| $l =~ '^test result' } | str join "\n")
             let out = if $r.exit_code == 0 {
                 if $tests { $"OK \(($applied)\)\n($results)" } else if $diag == '' { $"OK \(($applied)\)" } else { $"OK with warnings \(($applied)\):\n($diag)" }

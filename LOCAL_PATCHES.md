@@ -137,3 +137,13 @@ handler call. Worth reporting upstream or opening a PR against fj0r/ai.nu.
 - nu-developer v5/v6: edge cases are tried (run_nu) or handled both ways, not searched; propose early, refine by
   proposing again; Lessons on `glob` with no matches, `?` vs a wrong type, `reduce --fold`.
 - `ai-rag-nu-plugin`: the example plugins' sparse checkout reports its failure and repairs a partial clone.
+
+## ai-code: steps, and attempts that are run
+
+- `ai-code --steps(-s) [...]` (and `ai-task -s`): the task is the goal; the steps come one at a time, each when the
+  last is answered, in the same session, each with its own turn budget.
+- `run_nu` runs in a scratch copy of the project with the proposals applied (`data/tools/scratch.nu`,
+  `proposal-scratch`, shared with `cargo_check`): the model calls the code it proposed on real data. Files over 64 MB
+  are not copied.
+- nu-developer v7, nu-plugin-developer v2: small attempts, each tried (propose the smallest real version, run or
+  compile it, read the result, extend), in place of verifying everything before the first proposal.

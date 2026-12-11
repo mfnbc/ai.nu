@@ -147,7 +147,8 @@ def log-dir [] { $nu.data-dir | path join ai-code }
 # Ask a local model to write or change Nushell code, under a contract with tools (default nu-developer). Returns
 # {answer, proposals, turns, tools, log}: proposals are the <path>.proposed files written in this session, for the
 # reviewer to diff, apply (mv) or reject (rm). --resume <log> continues a session with the reviewer's answer as the
-# task.
+# task. With --steps, the task is the goal and the steps come one at a time: each is given when the last is answered,
+# in the same session, with its own turn budget (the model works better on a step than on the whole at once).
 export def ai-code [
     task: string
     --dir(-d): path              # the project (default: the current directory)
@@ -155,7 +156,8 @@ export def ai-code [
     --purpose(-u): string = 'reasoner'
     --contract(-c): string = 'nu-developer'
     --contracts: string          # the directory of the contract (default: ai.nu's own)
-    --max-turns: int             # default: the contract's max_iterations
+    --steps(-s): list<string> = []   # the work in order, given one at a time (the task is then the goal)
+    --max-turns: int             # per step; default: the contract's max_iterations
     --allow-run                  # let the model run Nushell snippets in the project (run_nu)
     --no-think                   # ask without the model's thinking (faster, weaker)
     --resume: path               # a saved session (its log) to continue
@@ -179,7 +181,10 @@ export def ai-code [
         if ($p | path exists) { $"### ($f)\n```\n(open --raw $p)\n```" } else { $"### ($f) \(does not exist yet\)" } } | str join "\n\n")
     let standards = ($c.standards? | default [] | each {|st| standard-text $st })
     let system = ([$c.prompt.system] | append ($standards | get text) | str join "\n\n")
-    let opening = ([$"Working directory: ($root)" $"Task: ($task)"] | append (if $shown != '' { [$"Files:\n\n($shown)"] } else { [] }) | str join "\n\n")
+    let n = ($steps | length)
+    let first = if $n == 0 { $"Task: ($task)" } else {
+        $"Goal: ($task)\n\nThis is built a step at a time. Do only the current step: propose it, try it, and when it works answer briefly with what works and what you learned. The next step follows your answer.\n\nStep 1 of ($n): ($steps | first)" }
+    let opening = ([$"Working directory: ($root)" $first] | append (if $shown != '' { [$"Files:\n\n($shown)"] } else { [] }) | str join "\n\n")
     let fns = ($tools | each {|t| $env.AI_TOOLS | get -o $t | get -o schema | if $in == null { null } else { {type: function, function: ($in | select name description parameters)} } } | compact)
     let log = if $resume != null { $resume | path expand } else {
         mkdir (log-dir); (log-dir) | path join $"($start | format date '%Y%m%d-%H%M%S')-($task | str replace -ra '[^A-Za-z0-9]+' '-' | str substring 0..<40).nuon" }
@@ -191,19 +196,34 @@ export def ai-code [
     } | upsert tools $fns | upsert tool_choice auto
     mut used = (if $resume != null { open $log | get -o tools | default [] } else { [] })
     mut answer = ''
+    mut answers = []      # each step's answer
     mut turn = 0
+    mut step = 0          # the current step (index into --steps)
+    mut step_turn = 0     # turns in the current step
     mut lookups = 0       # consecutive turns that only looked things up
     mut unproposed = 0    # consecutive turns without a proposal (Enact)
     let enact = ($c.action.verb == 'Enact')
-    while $turn < $max {
+    while $step_turn < $max {
         $turn += 1
+        $step_turn += 1
         # an Enact session that goes too long without proposing is gated: the tools close but for proposing (and, before
         # the last two turns, reading and parse-checking) until it proposes. The server does not enforce the offered
         # list, so a call to a closed tool is refused below.
-        let open = if not $enact { $tools } else if $turn >= $max - 1 { $tools | where {|t| $t | str starts-with 'propose' } } else if $unproposed >= $GATE_AFTER { $tools | where {|t| ($t | str starts-with 'propose') or $t in [read_file check_nu_syntax] } } else { $tools }
+        let open = if not $enact { $tools } else if $step_turn >= $max - 1 { $tools | where {|t| $t | str starts-with 'propose' } } else if $unproposed >= $GATE_AFTER { $tools | where {|t| ($t | str starts-with 'propose') or $t in [read_file check_nu_syntax] } } else { $tools }
         $req = ($req | upsert tools ($fns | where {|f| $f.function.name in $open }))
         let r = ($req | ai-call $s --quiet --tag $"ai-code ($contract)" --thinking $thinking)
-        if ($r.tools? | is-empty) { $answer = ($r.content | default ''); break }
+        if ($r.tools? | is-empty) {
+            $answers ++= [($r.content | default '')]
+            if $step + 1 >= $n { $answer = ($r.content | default ''); break }
+            # the next step, in the same session
+            $step += 1
+            $req = ($req | ai-req $s -r assistant ($r.content | default '') | ai-req $s -r user $"Step ($step + 1) of ($n): ($steps | get $step)")
+            $step_turn = 0
+            $unproposed = 0
+            $lookups = 0
+            if not $quiet { print -e $"(ansi grey)── step ($step + 1) of ($n)(ansi reset)" }
+            continue
+        }
         $req = ($req | ai-req $s -r assistant ($r.content | default '') --tool-calls $r.tools)
         $lookups = if ($r.tools | all {|t| $t.function.name in $LOOKUP_TOOLS }) { $lookups + 1 } else { 0 }
         let last = ($r.tools | length) - 1
@@ -221,20 +241,24 @@ export def ai-code [
                 (if $before != null { $"You made this exact call at turn ($before); its answer has not changed." })
                 (if $t.index == $last and $lookups >= 5 { $"($lookups) turns of lookups in a row. What the documentation has not settled by now, it will not: try it with run_nu if this session has it, otherwise write the code so that both outcomes are handled, and tell the reviewer. Then propose." })
                 (if $t.index == $last and $enact and $unproposed + 1 == $GATE_AFTER - 2 { $"($unproposed + 1) turns without a proposal; in two more, the tools close until you propose. Propose a complete first version and refine it by proposing again \(each proposal builds on the last\)." })
-                (if $t.index == $last and $enact and $turn == $max - 2 { "Two turns are left, and from the next one only the propose tools remain. Propose what you have, and say what is unsure." })
+                (if $t.index == $last and $enact and $step_turn == $max - 2 { "Two turns are left, and from the next one only the propose tools remain. Propose what you have, and say what is unsure." })
             ] | compact)
             let out = if ($notes | is-empty) { $result } else { $"($result)\n\n[Note from the loop: ($notes | str join ' ')]" }
             $req = ($req | ai-req $s -r tool $out --tool-call-id $t.item.id)
         }
         $unproposed = if ($r.tools | any {|t| $t.function.name | str starts-with 'propose' }) { 0 } else { $unproposed + 1 }
-        {task: $task, dir: $root, contract: $"($c.metadata.name) v($c.metadata.version)", standards: ($standards | get source), model: $s.model, req: $req, tools: $used} | to nuon | save -f $log
+        {task: $task, steps: $steps, dir: $root, contract: $"($c.metadata.name) v($c.metadata.version)", standards: ($standards | get source), model: $s.model, req: $req, tools: $used} | to nuon | save -f $log
     }
-    if $answer == '' { $answer = $"\(stopped after ($max) turns without a final answer\)" }
+    if $answer == '' {
+        let where = if $n > 0 { $" in step ($step + 1) of ($n)" } else { '' }
+        $answer = $"\(stopped($where) after ($max) turns without a final answer\)"
+    }
     let req_final = ($req | ai-req $s -r assistant $answer)
-    {task: $task, dir: $root, contract: $"($c.metadata.name) v($c.metadata.version)", standards: ($standards | get source), model: $s.model, req: $req_final, tools: $used} | to nuon | save -f $log
+    {task: $task, steps: $steps, dir: $root, contract: $"($c.metadata.name) v($c.metadata.version)", standards: ($standards | get source), model: $s.model, req: $req_final, tools: $used} | to nuon | save -f $log
     # the session's own proposals (its propose_* calls that were recorded)
     let proposals = ($used | where {|u| ($u.tool | str starts-with 'propose') and ($u.result | str starts-with 'Proposal recorded') }
         | get args.path | uniq | each {|p| {path: $p, proposed: $"($p).proposed", new: (not ($root | path join $p | path exists))} })
+    let answer = if $n > 1 { $answers | enumerate | each {|a| $"Step ($a.index + 1): ($a.item)" } | append (if ($answers | length) < $n { [$answer] } else { [] }) | str join "\n\n" } else { $answer }
     {answer: $answer, proposals: $proposals, turns: $turn, tools: ($used | get tool | uniq --count | each {|x| $"($x.value) ($x.count)" } | str join ', '), log: $log}
 }
 
@@ -297,6 +321,7 @@ export def ai-task [
     --picker: string = 'finder'          # who chooses the contract
     --project(-d): path          # the project an Investigate/Enact task works in (default: the current directory)
     --files(-f): list<string> = []
+    --steps(-s): list<string> = []   # for ai-code: the work in order, one step at a time
     --allow-run
     --max-turns: int
     --max-tokens: int = 600      # per answer, for Enrich
@@ -326,6 +351,6 @@ export def ai-task [
     if $chosen.verb == 'Enrich' {
         $records | ai-contract-ask $chosen.path --purpose $purpose --max-tokens $max_tokens
     } else {
-        (ai-code $task --contract $chosen.path --dir $project --files $files --purpose $purpose --max-turns $max_turns --allow-run=$allow_run)
+        (ai-code $task --contract $chosen.path --dir $project --files $files --steps $steps --purpose $purpose --max-turns $max_turns --allow-run=$allow_run)
     }
 }
