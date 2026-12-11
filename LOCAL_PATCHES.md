@@ -147,3 +147,16 @@ handler call. Worth reporting upstream or opening a PR against fj0r/ai.nu.
   are not copied.
 - nu-developer v7, nu-plugin-developer v2: small attempts, each tried (propose the smallest real version, run or
   compile it, read the result, extend), in place of verifying everything before the first proposal.
+
+## System One decisions (decide.nu) and the Decide contract verb
+
+- `ai/decide.nu`: typed decisions by a System One model (Jev's `POST <baseurl>/systemone`; CLM,
+  github.com/Contrastive-LM/CLM, serves the same and `POST <baseurl>/rank`). `ai-noul`, `ai-choice`, `ai-score`
+  build the questions; `ai-decide` asks them of each state piped in; `ai-rank` ranks answers. Who answers is a
+  purpose (default `decider`), its provider's baseurl and key.
+- The phrasing is CLM's (trained on question -> answer pairs): a question asks, its criteria are its answers (a
+  noul's yes and no are required); a state goes as prose (`key: value` lines); a choice's labels go as neutral keys
+  and come back mapped (a label's own words swayed the answer in tests).
+- Contracts: verb `Decide` (`[state] fields`, `[questions.<id>]` with type, question, answers/yes/no/levels and a
+  `threshold`); `ai-contract-decide` returns the answers, `decided` (null below the threshold) and `open`; no
+  `[prompt]` needed. `ai-task` routes piped records to Enrich or Decide contracts.

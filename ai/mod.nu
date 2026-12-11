@@ -48,6 +48,7 @@ export use shortcut.nu *
 export use contract.nu *
 export use rag.nu *
 export use code.nu *
+export use decide.nu *
 
 export use integration/ollama.nu *
 export use integration/local.nu *

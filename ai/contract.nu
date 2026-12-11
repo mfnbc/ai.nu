@@ -9,13 +9,16 @@
 #
 # Verbs: `Enrich`, a record in, the declared fields filled (`returns = "fields"`: only those; `"record"`: the record
 # echoed with them), checked against the declared enums and types (ai-contract-ask); `Investigate` and `Enact`, a task
-# run as a tool loop (ai-code). ai-task takes a task, picks the contract (or is told it) and runs it.
+# run as a tool loop (ai-code); `Decide`, a record in, typed questions answered by a System One model (decide.nu:
+# the state the declared fields, the questions with their answers, a threshold per question; ai-contract-decide).
+# ai-task takes a task, picks the contract (or is told it) and runs it.
 #
 # Who answers: a purpose (--purpose finder, ai-purpose lists them), or a server and model given per call (--url,
 # --model), held in memory and never written to the provider table.
 
 use sqlite.nu *
 use base.nu [ai-req ai-send]
+use decide.nu [ai-noul ai-choice ai-score ai-decide]
 use data.nu [session upsert-prompt]
 
 # The directory a contract is looked for in: --dir, else $env.AI_CONTRACTS, else ./contracts.
@@ -38,13 +41,17 @@ export def ai-contract-load [name: string, --dir: string] {
     }
     if not ($p | path exists) { error make {msg: $"no contract ($name) at ($p)"} }
     let c = open $p
-    for k in [metadata action prompt] {
+    for k in [metadata action] {
         if ($c | get -o $k) == null { error make {msg: $"contract ($p) has no [($k)]"} }
     }
-    # Enrich: one answer per record (ai-contract-ask); Investigate and Enact: a tool loop (ai-code)
-    if $c.action.verb not-in [Enrich Investigate Enact] {
-        error make {msg: $"contract ($c.metadata.name): verb ($c.action.verb) is not built \(Enrich, Investigate and Enact are\)"}
+    # Enrich: one answer per record (ai-contract-ask); Investigate and Enact: a tool loop (ai-code); Decide: typed
+    # questions (ai-contract-decide), which have no prompt
+    if $c.action.verb not-in [Enrich Investigate Enact Decide] {
+        error make {msg: $"contract ($c.metadata.name): verb ($c.action.verb) is not built \(Enrich, Investigate, Enact and Decide are\)"}
     }
+    if $c.action.verb == 'Decide' {
+        if ($c.questions? | default {} | is-empty) { error make {msg: $"contract ($p) is Decide and has no [questions.<id>]"} }
+    } else if ($c | get -o prompt) == null { error make {msg: $"contract ($p) has no [prompt]"} }
     $c | insert path $p
 }
 
@@ -219,6 +226,42 @@ export def ai-contract-ask [
         {input: $p.0, out: $out, problems: $problems, error: $p.1.error,
          raw: (if ($problems | is-not-empty) { $p.1.content } else { null }),
          contract: $c.metadata.name, version: $c.metadata.version, constrained: ($schema != null)}
+    }
+}
+
+# A Decide contract on the records piped in: each record's state (the fields [state] names, else the whole record) put to
+# a System One model with the contract's questions; per record {input, answers, decided, open, contract, version}.
+# `decided` is each question's answer where its confidence reaches the question's `threshold` (a noul: true at p >=
+# threshold, false at p <= 1 - threshold; a choice: its label at a top probability >= threshold); a question below its
+# threshold is null in `decided` and named in `open`, for a reasoner. A score is a value, never decided.
+export def ai-contract-decide [
+    name: string
+    --dir: string
+    --purpose(-u): string@cmpl-purpose   # default: the contract's action.purpose, else `decider`
+] {
+    let records = $in
+    let c = ai-contract-load $name --dir $dir
+    if $c.action.verb != 'Decide' { error make {msg: $"contract ($name) is ($c.action.verb): ai-contract-decide asks Decide contracts"} }
+    let qs = ($c.questions | transpose id q | each {|x| {id: $x.id, q: $x.q, threshold: ($x.q.threshold? | default 0.9),
+        built: (match $x.q.type {
+            'noul' => (ai-noul $x.q.question $x.q.yes $x.q.no)
+            'choice' => (ai-choice $x.q.question $x.q.answers)
+            'score' => (ai-score $x.q.question $x.q.levels)
+            _ => (error make {msg: $"contract ($name): question ($x.id) has type ($x.q.type): noul, choice or score"})
+        })} })
+    let fields = ($c.state?.fields? | default [])
+    let states = ($records | each {|r| if ($fields | is-empty) { $r } else { $r | select -o ...$fields } })
+    let answers = ($states | ai-decide ($qs | reduce -f {} {|q, acc| $acc | insert $q.id $q.built }) --purpose ($purpose | default ($c.action.purpose? | default 'decider')))
+    $records | zip $answers | each {|p|
+        let decided = ($qs | reduce -f {} {|q, acc| let a = ($p.1 | get $q.id)
+            $acc | insert $q.id (match $q.q.type {
+                'noul' => (if $a >= $q.threshold { true } else if $a <= (1 - $q.threshold) { false } else { null })
+                'choice' => (if ($a.probabilities | get $a.choice) >= $q.threshold { $a.choice } else { null })
+                _ => null
+            }) })
+        {input: $p.0, answers: $p.1, decided: $decided,
+         open: ($qs | where {|q| $q.q.type != 'score' and ($decided | get $q.id) == null } | get id),
+         contract: $c.metadata.name, version: $c.metadata.version}
     }
 }
 

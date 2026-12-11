@@ -7,7 +7,7 @@
 # <path>.proposed files. Nothing it does writes a project file. The session is saved; ai-code --resume answers it.
 use base.nu [ai-req ai-call]
 use config.nu [ai-purpose-session]
-use contract.nu [ai-contract-load ai-contract-list ai-contract-ask ai-ask-batch ai-json cmpl-contract]
+use contract.nu [ai-contract-load ai-contract-list ai-contract-ask ai-contract-decide ai-ask-batch ai-json cmpl-contract]
 use rag.nu [ai-rag-build]
 
 const CONTRACTS = (path self data/contracts)
@@ -369,7 +369,7 @@ export def ai-task [
     let records = $in
     let piped = ($records != null)
     if not $piped and $task == '' { error make {msg: "a task in words, or records piped in"} }
-    let eligible = (ai-contract-list --dir $dir | where {|c| if $piped { $c.verb == 'Enrich' } else { $c.verb in [Investigate Enact] } })
+    let eligible = (ai-contract-list --dir $dir | where {|c| if $piped { $c.verb in [Enrich Decide] } else { $c.verb in [Investigate Enact] } })
     if ($eligible | is-empty) { error make {msg: $"no contract here takes (if $piped { 'records' } else { 'a task in words' })"} }
     let chosen = if $contract != null {
         let c = ($eligible | where name == $contract | get -o 0)
@@ -388,7 +388,9 @@ export def ai-task [
     }
     print -e $"(ansi grey)contract: ($chosen.name) \(($chosen.verb), from ($chosen.from)\): ($chosen.reason)(ansi reset)"
     if $pick { return ($chosen | select name verb from reason) }
-    if $chosen.verb == 'Enrich' {
+    if $chosen.verb == 'Decide' {
+        $records | ai-contract-decide $chosen.path
+    } else if $chosen.verb == 'Enrich' {
         $records | ai-contract-ask $chosen.path --purpose $purpose --max-tokens $max_tokens
     } else {
         (ai-code $task --contract $chosen.path --dir $project --files $files --steps $steps --purpose $purpose --max-turns $max_turns --allow-run=$allow_run)
