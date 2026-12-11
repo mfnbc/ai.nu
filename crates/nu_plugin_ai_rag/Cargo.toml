@@ -9,6 +9,9 @@ license = "MIT"
 nu-plugin = "0.117.0"
 nu-protocol = "0.117.0"
 rusqlite = { version = "0.31", features = ["bundled"] }
+# rag shred (from nu-agent): Markdown-aware splitting sized by the embedding model's own tokenizer
+text-splitter = { version = "0.33", features = ["markdown", "tokenizers"] }
+tokenizers = { version = "0.23", default-features = false, features = ["onig"] }
 
 [profile.release]
 opt-level = 3

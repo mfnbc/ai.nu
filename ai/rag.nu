@@ -53,7 +53,19 @@ def embed-chunk [s, texts: list<string>, --tries: int = 0] {
     embed-chunk $s [($t | str substring 0..<(($t | str length) / 2 | math floor))]
 }
 
-# Cut text into passages for retrieval: Markdown sections (by heading), then paragraphs packed up to --max-chars
+# Where a purpose's tokenizer is kept: passages are measured in the tokens of the model that embeds them.
+export def tokenizer-path [purpose: string] { ai-rag-dir | path join tokenizers $"($purpose).json" }
+
+# Fetch the tokenizer of the model a purpose embeds with, from its Hugging Face repository (the original model's, e.g.
+# intfloat/multilingual-e5-large-instruct for a GGUF of it).
+export def ai-rag-tokenizer [repo: string, --purpose(-u): string = 'embedder'] {
+    let p = (tokenizer-path $purpose)
+    mkdir ($p | path dirname)
+    http get $"https://huggingface.co/($repo)/resolve/main/tokenizer.json" | to json -r | save -f $p
+    {purpose: $purpose, repo: $repo, path: $p}
+}
+
+# Cut text into passages by characters, when no tokenizer is at hand (rag shred is the better cut): Markdown sections (by heading), then paragraphs packed up to --max-chars
 # (a fence is kept whole where it fits). Each passage carries the heading path it sits under.
 export def ai-rag-chunk [--max-chars: int = 1000, --title: string = ''] {
     let lines = ($in | lines)
@@ -94,7 +106,9 @@ export def ai-rag-chunk [--max-chars: int = 1000, --title: string = ''] {
 export def ai-rag-build [
     name: string
     --purpose(-u): string = 'embedder'
-    --max-chars: int = 1000
+    --max-tokens: int = 448    # per passage, in the embedder's tokens (its context less room for the heading path)
+    --overlap: int = 50
+    --max-chars: int = 1000    # the size without a tokenizer
     --description: string = ''
 ] {
     need-plugin
@@ -102,7 +116,12 @@ export def ai-rag-build [
     let dir = (ai-rag-dir)
     mkdir $dir
     let store = ($dir | path join $"($name).db")
-    let chunks = ($docs | each {|d| $d.text | ai-rag-chunk --max-chars $max_chars --title $d.title | each {|c| $c | insert source $d.source } }
+    let tok = (tokenizer-path $purpose)
+    if not ($tok | path exists) { print -e $"($name): no tokenizer for ($purpose) \(ai-rag-tokenizer\); passages sized by characters" }
+    let chunks = ($docs | each {|d|
+            if ($tok | path exists) { $d.text | rag shred --tokenizer $tok --max-tokens $max_tokens --overlap $overlap --title $d.title }
+            else { $d.text | ai-rag-chunk --max-chars $max_chars --title $d.title }
+            | each {|c| $c | insert source $d.source } }
         | flatten | each {|c| $c | insert id ($"($c.source)\n($c.title)\n($c.text)" | hash sha256 | str substring 0..<24) } | uniq-by id)
     let have = if ($store | path exists) { open $store | query db 'select id from chunk' | get id } else { [] }
     let new = ($chunks | where {|c| $c.id not-in $have })

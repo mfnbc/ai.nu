@@ -59,10 +59,14 @@ handler call. Worth reporting upstream or opening a PR against fj0r/ai.nu.
 ## Retrieval and coding under review (2026-12-11; from nu-agent, github.com/mfnbc/nu-agent)
 
 - `crates/nu_plugin_ai_rag`: a vector store (SQLite, f32 vectors): `rag store`, `rag search` (cosine, top k, optional
-  source filter), `rag prune`. Build and register: `cargo build --release` there, then `plugin add
+  source filter), `rag prune`; and nu-agent's `rag shred` (text-splitter, sized in the embedder's own tokens, 480/50 as
+  tuned there), now with the Markdown splitter on the raw text (code fences and lines kept) and each passage's
+  heading path. Build and register: `cargo build --release` there, then `plugin add
   target/release/nu_plugin_ai_rag`. ai.nu loads without it; the RAG commands say so when it is missing.
 - `ai/rag.nu`: `ai-embed-batch` (texts in, vectors out, by the `embedder` purpose, batched; a refused batch is split, an
-  over-long text cut), `ai-rag-chunk` (Markdown by heading, then paragraphs to a size), `ai-rag-build` (a corpus from
+  over-long text cut), `ai-rag-tokenizer` (a purpose's tokenizer from Hugging Face, kept at
+  `ai-rag/tokenizers/<purpose>.json`), `ai-rag-chunk` (by characters, only when there is no tokenizer), `ai-rag-build`
+  (passages by `rag shred`, 448 tokens leaving room for the heading path in e5's 512) (a corpus from
   {source, title, text}; chunks keyed by their text, only new ones embedded, stale ones pruned), `ai-rag-search`,
   `ai-rag-list`, `ai-rag-drop`. Corpora in `$nu.data-dir/ai-rag/`.
 - `ai/data/tools/nushell.nu`: tools `search_nu_docs`, `nu_help` (the installed Nushell's help, in-process, plugins

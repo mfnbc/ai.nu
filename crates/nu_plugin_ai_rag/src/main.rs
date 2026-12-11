@@ -12,7 +12,7 @@ struct RagPlugin;
 
 impl Plugin for RagPlugin {
     fn version(&self) -> String { env!("CARGO_PKG_VERSION").into() }
-    fn commands(&self) -> Vec<Box<dyn PluginCommand<Plugin = Self>>> { vec![Box::new(Store), Box::new(Search), Box::new(Prune)] }
+    fn commands(&self) -> Vec<Box<dyn PluginCommand<Plugin = Self>>> { vec![Box::new(Store), Box::new(Search), Box::new(Prune), Box::new(Shred)] }
 }
 
 fn err(msg: impl ToString) -> LabeledError { LabeledError::new(msg.to_string()) }
@@ -145,6 +145,84 @@ impl SimplePluginCommand for Prune {
         for id in ids.iter().filter(|i| !keep.contains(*i)) { n += tx.execute("DELETE FROM chunk WHERE id = ?1", [id]).map_err(err)? as i64; }
         tx.commit().map_err(err)?;
         Ok(Value::int(n, call.head))
+    }
+}
+
+// rag shred, from nu-agent's (github.com/mfnbc/nu-agent): passages sized in the embedding model's own tokens (default
+// 480, overlap 50, as tuned there) by text-splitter. Here the Markdown splitter works on the raw text, so a code
+// block keeps its fences and lines, and each passage carries the heading path it starts under.
+
+fn tokenizer(path: &str) -> Result<tokenizers::Tokenizer, LabeledError> {
+    use std::sync::{Mutex, OnceLock};
+    static CACHE: OnceLock<Mutex<std::collections::HashMap<String, tokenizers::Tokenizer>>> = OnceLock::new();
+    let mut m = CACHE.get_or_init(|| Mutex::new(Default::default())).lock().map_err(|_| err("tokenizer cache poisoned"))?;
+    if let Some(t) = m.get(path) { return Ok(t.clone()); }
+    let t = tokenizers::Tokenizer::from_file(path).map_err(|e| err(format!("loading tokenizer {path}: {e}")))?;
+    m.insert(path.to_string(), t.clone());
+    Ok(t)
+}
+
+/// The headings of a Markdown text with their byte offsets (fenced code skipped): (offset, level, text).
+fn headings(md: &str) -> Vec<(usize, usize, String)> {
+    let mut out = Vec::new();
+    let (mut off, mut fence) = (0usize, false);
+    for line in md.split_inclusive('\n') {
+        let t = line.trim_end();
+        if t.trim_start().starts_with("```") || t.trim_start().starts_with("~~~") { fence = !fence; }
+        else if !fence {
+            let level = t.chars().take_while(|c| *c == '#').count();
+            if (1..=6).contains(&level) && t[level..].starts_with(' ') { out.push((off, level, t[level..].trim().to_string())); }
+        }
+        off += line.len();
+    }
+    out
+}
+
+/// The heading path at a byte offset: the last heading of each level above it.
+fn heading_path(heads: &[(usize, usize, String)], at: usize) -> Vec<String> {
+    let mut path: Vec<(usize, String)> = Vec::new();
+    for (o, l, t) in heads.iter().take_while(|h| h.0 <= at) {
+        let _ = o;
+        while path.last().is_some_and(|p| p.0 >= *l) { path.pop(); }
+        path.push((*l, t.clone()));
+    }
+    path.into_iter().map(|p| p.1).collect()
+}
+
+struct Shred;
+
+impl SimplePluginCommand for Shred {
+    type Plugin = RagPlugin;
+    fn name(&self) -> &str { "rag shred" }
+    fn description(&self) -> &str {
+        "Cut Markdown (or plain text) into passages sized in an embedding model's tokens, at Markdown's own boundaries; each {title, text}, the title the heading path the passage starts under."
+    }
+    fn signature(&self) -> Signature {
+        Signature::build("rag shred")
+            .input_output_type(Type::String, Type::table())
+            .required_named("tokenizer", SyntaxShape::Filepath, "the embedding model's tokenizer.json", None)
+            .named("max-tokens", SyntaxShape::Int, "tokens per passage at most (default 480)", None)
+            .named("overlap", SyntaxShape::Int, "tokens shared by neighbouring passages (default 50)", None)
+            .named("title", SyntaxShape::String, "put before every heading path (the document's place)", None)
+            .category(Category::Strings)
+    }
+    fn run(&self, _: &RagPlugin, _: &EngineInterface, call: &EvaluatedCall, input: &Value) -> Result<Value, LabeledError> {
+        use text_splitter::{ChunkConfig, MarkdownSplitter};
+        let path: String = call.get_flag("tokenizer")?.ok_or_else(|| err("--tokenizer is required"))?;
+        let max: i64 = call.get_flag("max-tokens")?.unwrap_or(480);
+        let overlap: i64 = call.get_flag("overlap")?.unwrap_or(50);
+        let prefix: Option<String> = call.get_flag("title")?;
+        let md = input.coerce_str().map_err(err)?;
+        let cfg = ChunkConfig::new(max.max(1) as usize).with_sizer(tokenizer(&path)?)
+            .with_overlap(overlap.max(0) as usize).map_err(|e| err(format!("overlap: {e}")))?;
+        let heads = headings(&md);
+        let span = call.head;
+        let out = MarkdownSplitter::new(cfg).chunk_indices(&md).map(|(at, text)| {
+            let mut t: Vec<String> = prefix.iter().filter(|p| !p.is_empty()).cloned().collect();
+            t.extend(heading_path(&heads, at));
+            Value::record(record! { "title" => Value::string(t.join(" › "), span), "text" => Value::string(text.trim(), span) }, span)
+        }).collect();
+        Ok(Value::list(out, span))
     }
 }
 
