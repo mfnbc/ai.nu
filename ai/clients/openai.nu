@@ -141,7 +141,8 @@ export def merge-tools [tools] {
 }
 
 export def raw-call [session req] {
-    http post -r -e -t application/json --headers [
+    # a time limit on every request: a connection the server drops silently (a restart) would otherwise hang forever
+    http post -r -e -t application/json -m ($env.AI_CONFIG?.request_timeout? | default 15min) --headers [
             Authorization $"Bearer ($session.api_key)"
     ] $"($session.baseurl)/chat/completions" $req
     | lines

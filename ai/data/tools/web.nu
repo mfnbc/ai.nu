@@ -97,8 +97,9 @@ export-env {
                 html => { $r }
                 _ => { do $text }
             }
-            # a page is cut to what a model's context can hold
+            # a page is cut to what a model's context can hold, and says where it came from (for the citation)
             | str substring 0..($x.max_chars? | default 12000)
+            | $"Source: ($x.url)\n\n($in)"
         }
     }
 
@@ -225,6 +226,7 @@ export-env {
             let t = $x.title | str replace -a ' ' '_' | url encode
             http get -r -H {User-Agent: 'ai.nu wiki_page (nushell)'} $"https://en.($site).org/w/index.php?title=($t)&action=raw"
             | str substring 0..($x.max_chars? | default 12000)
+            | $"Source: https://en.($site).org/wiki/($t)\n\n($in)"
         }
     }
 
@@ -253,7 +255,7 @@ export-env {
                 let abstract = if ($inv | is-empty) { '' } else {
                     $inv | transpose word pos | each {|p| $p.pos | each {|i| {i: $i, w: $p.word} } } | flatten | sort-by i | get w | str join ' ' | str substring 0..1500
                 }
-                {title: $w.title?, year: $w.publication_year?, venue: ($w.primary_location?.source?.display_name? | default ''),
+                {source: ($w.doi? | default ($w.id? | default '')), title: $w.title?, year: $w.publication_year?, venue: ($w.primary_location?.source?.display_name? | default ''),
                  doi: ($w.doi? | default ''), open_access: ($w.open_access?.oa_url? | default ''), abstract: $abstract}
             }
         }

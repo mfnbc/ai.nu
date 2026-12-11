@@ -8,6 +8,8 @@ export-env {
     use data/tools/programming.nu
     use data/tools/clipboard.nu
     $env.AI_CONFIG = {
+        # the longest a request may take before it fails (and can be retried) rather than hang
+        request_timeout: 15min
         finish_reason: {
             enable: true
             color: xterm_grey30

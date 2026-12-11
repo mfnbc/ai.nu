@@ -50,3 +50,8 @@ handler call. Worth reporting upstream or opening a PR against fj0r/ai.nu.
 - New: `wiki_search` (Wikipedia by default, or Wiktionary; MediaWiki search API, no key), `wiki_page` (a page's
   wikitext: on Wiktionary the etymology and cognate templates), `scholar_search` (OpenAlex: title, year, venue, DOI,
   open-access URL, abstract). All by Nushell's `http get`.
+
+## Request timeout (2026-12-11)
+
+- `ai/clients/openai.nu` (`raw-call`): every request carries `--max-time`, `$env.AI_CONFIG.request_timeout` (default
+  15min, set in `ai/mod.nu`). A connection the server dropped silently (a restart) had hung a batch for two days.
