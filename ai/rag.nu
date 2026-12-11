@@ -37,13 +37,15 @@ def embed-chunk [s, texts: list<string>, --tries: int = 0] {
         $"($s.baseurl)/embeddings" {model: $s.model, input: $texts, encoding_format: float})
     if $r.status == 200 { return ($r.body.data | sort-by index | get embedding) }
     let why = ($r.body | to json -r | str substring 0..300)
-    # a server failure (5xx: a crashed device, an overloaded server) is retried, then reported; never a reason to cut
-    # the text, which would store a vector of part of it under the whole text's key
-    if $r.status >= 500 {
+    # a refusal for size is known by its message (llama.cpp sends it as a 500: "input (517 tokens) is too large")
+    let too_large = ($why =~ '(?i)too large|exceeds|context (size|length)|too long')
+    # any other server failure (a crashed device, an overloaded server) is retried, then reported; never a reason to
+    # cut the text, which would store a vector of part of it under the whole text's key
+    if $r.status >= 500 and not $too_large {
         if $tries < 3 { sleep (5sec * ($tries + 1)); return (embed-chunk $s $texts --tries ($tries + 1)) }
         error make {msg: $"embedding server failed \(HTTP ($r.status)\): ($why)"}
     }
-    # a refusal (4xx): the batch, or a text, is larger than the server's context; split the batch, else cut the text
+    # a refusal: the batch, or a text, is larger than the server's context; split the batch, else cut the text
     if ($texts | length) > 1 {
         let h = (($texts | length) / 2 | math ceil)
         return ((embed-chunk $s ($texts | first $h)) | append (embed-chunk $s ($texts | skip $h)))
@@ -106,7 +108,7 @@ export def ai-rag-chunk [--max-chars: int = 1000, --title: string = ''] {
 export def ai-rag-build [
     name: string
     --purpose(-u): string = 'embedder'
-    --max-tokens: int = 448    # per passage, in the embedder's tokens (its context less room for the heading path)
+    --max-tokens: int = 480    # per passage with its heading path, in the embedder's tokens (nu-agent's tuned size)
     --overlap: int = 50
     --batch: int = 32          # texts per embedding request (smaller keeps each GPU job short)
     --max-chars: int = 1000    # the size without a tokenizer

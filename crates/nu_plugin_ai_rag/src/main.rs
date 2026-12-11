@@ -201,7 +201,7 @@ impl SimplePluginCommand for Shred {
         Signature::build("rag shred")
             .input_output_type(Type::String, Type::table())
             .required_named("tokenizer", SyntaxShape::Filepath, "the embedding model's tokenizer.json", None)
-            .named("max-tokens", SyntaxShape::Int, "tokens per passage at most (default 480)", None)
+            .named("max-tokens", SyntaxShape::Int, "tokens per passage at most, its title included (default 480)", None)
             .named("overlap", SyntaxShape::Int, "tokens shared by neighbouring passages (default 50)", None)
             .named("title", SyntaxShape::String, "put before every heading path (the document's place)", None)
             .category(Category::Strings)
@@ -213,9 +213,16 @@ impl SimplePluginCommand for Shred {
         let overlap: i64 = call.get_flag("overlap")?.unwrap_or(50);
         let prefix: Option<String> = call.get_flag("title")?;
         let md = input.coerce_str().map_err(err)?;
-        let cfg = ChunkConfig::new(max.max(1) as usize).with_sizer(tokenizer(&path)?)
-            .with_overlap(overlap.max(0) as usize).map_err(|e| err(format!("overlap: {e}")))?;
+        let tok = tokenizer(&path)?;
         let heads = headings(&md);
+        // room for the title the passage is embedded with ("<title>\n<text>"): the longest heading path in this text
+        let longest = std::iter::once(String::new()).chain(heads.iter().map(|h| h.0).map(|at| {
+            let mut t: Vec<String> = prefix.iter().filter(|p| !p.is_empty()).cloned().collect();
+            t.extend(heading_path(&heads, at)); t.join(" › ") })).max_by_key(|t| t.len()).unwrap_or_default();
+        let title_tokens = tok.encode(format!("{}{}\n", prefix.clone().unwrap_or_default(), longest), false).map(|e| e.len()).unwrap_or(0);
+        let capacity = (max as usize).saturating_sub(title_tokens + 2).max(32);
+        let cfg = ChunkConfig::new(capacity).with_sizer(tok)
+            .with_overlap(overlap.max(0) as usize).map_err(|e| err(format!("overlap: {e}")))?;
         let span = call.head;
         let out = MarkdownSplitter::new(cfg).chunk_indices(&md).map(|(at, text)| {
             let mut t: Vec<String> = prefix.iter().filter(|p| !p.is_empty()).cloned().collect();
