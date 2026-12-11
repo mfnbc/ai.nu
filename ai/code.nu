@@ -19,6 +19,7 @@ export def ai-rag-nushell [
     --purpose(-u): string = 'embedder'
     --since: string = ''   # release notes from this date (YYYY-MM-DD); default two years back
     --no-pull               # use the docs checkout as it is
+    --batch: int = 32       # texts per embedding request
 ] {
     let repo = ($nu.cache-dir | path join ai-rag nushell.github.io)
     if not ($repo | path exists) {
@@ -43,7 +44,7 @@ export def ai-rag-nushell [
         try { {source: $"nu ($v) help: ($c)", title: $"help ($c)", text: (help ...($c | split row ' ') | ansi strip)} } catch { null } } | compact)
     print -e $"nushell corpus: ($docs | length) pages, ($notes | length) release notes since ($since), ($help | length) commands' help \(nu ($v)\)"
     $docs | append $notes | append $help
-        | ai-rag-build nushell --purpose $purpose --description $"Nushell ($v): help for every installed command; the book, cookbook and language guide; release notes since ($since)"
+        | ai-rag-build nushell --purpose $purpose --batch $batch --description $"Nushell ($v): help for every installed command; the book, cookbook and language guide; release notes since ($since)"
 }
 
 def strip-frontmatter [] { $in | str replace -r '(?s)\A---\n.*?\n---\n' '' }

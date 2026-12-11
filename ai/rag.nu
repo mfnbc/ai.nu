@@ -108,6 +108,7 @@ export def ai-rag-build [
     --purpose(-u): string = 'embedder'
     --max-tokens: int = 448    # per passage, in the embedder's tokens (its context less room for the heading path)
     --overlap: int = 50
+    --batch: int = 32          # texts per embedding request (smaller keeps each GPU job short)
     --max-chars: int = 1000    # the size without a tokenizer
     --description: string = ''
 ] {
@@ -132,7 +133,7 @@ export def ai-rag-build [
     $meta | insert complete false | to nuon | save -f ($dir | path join $"($name).nuon")
     print -e $"($name): ($chunks | length) chunks, ($new | length) to embed by ($s.model)"
     let written = ($new | chunks 256 | enumerate | each {|b|
-        let v = ($b.item | each {|c| $"($c.title)\n($c.text)" } | ai-embed-batch --purpose $purpose)
+        let v = ($b.item | each {|c| $"($c.title)\n($c.text)" } | ai-embed-batch --purpose $purpose --batch $batch)
         let n = ($b.item | merge ($v | wrap embedding) | rag store --store $store)
         print -e $"  ($b.index * 256 + $n) / ($new | length)"
         $n } | append 0 | math sum)
