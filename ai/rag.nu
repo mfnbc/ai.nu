@@ -120,9 +120,8 @@ export def ai-rag-build [
     let tok = (tokenizer-path $purpose)
     if not ($tok | path exists) { print -e $"($name): no tokenizer for ($purpose) \(ai-rag-tokenizer\); passages sized by characters" }
     let chunks = ($docs | each {|d|
-            if ($tok | path exists) { $d.text | rag shred --tokenizer $tok --max-tokens $max_tokens --overlap $overlap --title $d.title }
-            else { $d.text | ai-rag-chunk --max-chars $max_chars --title $d.title }
-            | each {|c| $c | insert source $d.source } }
+            let cut = if ($tok | path exists) { $d.text | rag shred --tokenizer $tok --max-tokens $max_tokens --overlap $overlap --title $d.title } else { $d.text | ai-rag-chunk --max-chars $max_chars --title $d.title }
+            $cut | each {|c| $c | insert source $d.source } }
         | flatten | each {|c| $c | insert id ($"($c.source)\n($c.title)\n($c.text)" | hash sha256 | str substring 0..<24) } | uniq-by id)
     let have = if ($store | path exists) { open $store | query db 'select id from chunk' | get id } else { [] }
     let new = ($chunks | where {|c| $c.id not-in $have })
