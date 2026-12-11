@@ -119,3 +119,7 @@ report in its order: security, correctness, maintainability, performance.
   so instead of claiming success. Fixed in the tool. Measured against BHSA, `pf_3ms_piel_virtual` was 53/53 and was
   promoted; the other row's `???` code can't be judged there and stays a proposal. In Rust, given the grammar
   exactly, it one-shots.
+- 2026-12-11, binyan table (three files, no steps, no gate): the first run overflowed the context reading bhsa.rs whole.
+  After the trimming fix, the second spent 58 of 60 turns reading it in 12-line slices, and only wrote binyan.rs at
+  the end (the types wrong: usize for i64, a Heritage for a &str). Without a gate, a multi-file brief with a large
+  unfamiliar file needs steps, one file each, with the line ranges given in the step.
