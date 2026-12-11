@@ -7,6 +7,7 @@ export-env {
     use data/tools/git.nu
     use data/tools/programming.nu
     use data/tools/clipboard.nu
+    use data/tools/nushell.nu
     $env.AI_CONFIG = {
         # the longest a request may take before it fails (and can be retried) rather than hang
         request_timeout: 15min
@@ -44,6 +45,8 @@ export def --env hook-ai-assistant [] {
 export use call.nu *
 export use shortcut.nu *
 export use contract.nu *
+export use rag.nu *
+export use code.nu *
 
 export use integration/ollama.nu *
 export use integration/local.nu *

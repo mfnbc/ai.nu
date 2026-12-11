@@ -32,8 +32,9 @@ export def ai-contract-load [name: string, --dir: string] {
     for k in [metadata action prompt] {
         if ($c | get -o $k) == null { error make {msg: $"contract ($p) has no [($k)]"} }
     }
-    if $c.action.verb != 'Enrich' {
-        error make {msg: $"contract ($c.metadata.name): verb ($c.action.verb) is not built \(Enrich is\)"}
+    # Enrich: one answer per record (ai-contract-ask); Investigate and Enact: a tool loop (ai-code)
+    if $c.action.verb not-in [Enrich Investigate Enact] {
+        error make {msg: $"contract ($c.metadata.name): verb ($c.action.verb) is not built \(Enrich, Investigate and Enact are\)"}
     }
     $c | insert path $p
 }
@@ -189,6 +190,7 @@ export def ai-contract-ask [
 ] {
     let records = $in
     let c = ai-contract-load $name --dir $dir
+    if $c.action.verb != 'Enrich' { error make {msg: $"contract ($name) is ($c.action.verb): ask it with ai-code, not ai-contract-ask"} }
     let fields = $c.schema?.fill? | default {} | columns
     let tag = if ($tag | is-empty) { $"contract ($c.metadata.name) v($c.metadata.version)" } else { $tag }
     let schema = ai-contract-schema $c

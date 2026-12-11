@@ -1,0 +1,60 @@
+---
+name: ai-code
+description: Delegate Nushell coding to the local model through ai.nu's ai-code (Qwen under the nu-developer contract, with the Nushell docs RAG), then review, correct and tune. Use for one-off Nushell scripts, new Nushell commands and Nushell-only changes in any project, when the local reasoner is up.
+---
+
+# Delegating Nushell work to ai-code
+
+The local model writes the Nushell; I direct and review. It reads the project, searches the current Nushell docs
+(`nushell` corpus) and the installed `help`, parse-checks its code, and writes **proposals** (`<path>.proposed`).
+It never writes a project file. I decide what is applied.
+
+## When to delegate
+
+- Delegate Nushell-only work with a clear specification: new commands, scripts, data transforms, small refactors in
+  `.nu` files.
+- Keep it myself when:
+  - the change is in Rust (plugins);
+  - it is byte-level Hebrew work, which belongs in Rust anyway;
+  - it needs a judgment of method;
+  - it spans many files and depends on a design that is still in my head.
+- The reasoner must be up: `ai-purpose` lists it.
+
+## Brief
+
+```nu
+nu -c 'use ~/prj/ai.nu/ai *; ai-code "<task>" -d <project> -f [<files to show up front>]'
+```
+
+- The task states names, inputs and outputs (types), where the code goes, and constraints, as a specification.
+  Give an example call and its expected result when the behaviour isn't obvious.
+- `-f` puts files in front of the model, so it needn't search for them.
+- `--allow-run` lets it try snippets in the project (`run_nu`). Use it only when nothing it might run can change data.
+- A long task goes in a background Bash call. Its log is in `$nu.data-dir/ai-code/`.
+
+## Review
+
+1. Diff each proposal: `ai-code-proposals -d <project>` (each `.proposed` against its file), or `diff -u f f.proposed`.
+2. Check it as I would my own code: run it on real data, run the project's tests.
+3. Then either:
+   - apply it: `mv f.proposed f`;
+   - reject it: `rm f.proposed`;
+   - or answer in the same session: `ai-code "<review notes>" --resume <log>`. Notes are concrete ("use `rm
+     ...$removed`, not an each"), and its next proposal builds on the last.
+4. Commit under the project's own rules. The commit says the code was proposed by the local model and reviewed.
+
+## Tuning
+
+- A mistake it makes twice becomes a rule in the Lessons section of `ai/data/contracts/nu_developer.toml`.
+  Raise `version`, and record the change below.
+- A mistake caused by out-of-date documentation: rebuild the corpus (`ai-rag-nushell`, after a Nushell upgrade or
+  a docs change). Only changed passages are embedded again.
+- If it doesn't search before using a command it got wrong, the fix is in the contract's workflow, not in my review.
+
+## Lessons
+
+- 2026-12-11, first trial (`ai-rag-drop` in ai.nu's rag.nu):
+  - Correct and in the file's style in 6 turns, about a minute: read, nu_help, three parse checks, one proposal.
+  - It escaped its own interpolation correctly, following the Lessons rule.
+  - It parse-checked again after an OK, which the contract says not to do. Harmless.
+  - `--resume` with one review note gave the corrected proposal in 3 turns.

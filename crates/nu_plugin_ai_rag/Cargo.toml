@@ -1,0 +1,14 @@
+[package]
+name = "nu_plugin_ai_rag"
+version = "0.1.0"
+edition = "2021"
+description = "A vector store for ai.nu's retrieval: chunks and their embeddings in SQLite, searched by cosine similarity"
+license = "MIT"
+
+[dependencies]
+nu-plugin = "0.117.0"
+nu-protocol = "0.117.0"
+rusqlite = { version = "0.31", features = ["bundled"] }
+
+[profile.release]
+opt-level = 3

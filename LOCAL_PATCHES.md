@@ -55,3 +55,23 @@ handler call. Worth reporting upstream or opening a PR against fj0r/ai.nu.
 
 - `ai/clients/openai.nu` (`raw-call`): every request carries `--max-time`, `$env.AI_CONFIG.request_timeout` (default
   15min, set in `ai/mod.nu`). A connection the server dropped silently (a restart) had hung a batch for two days.
+
+## Retrieval and coding under review (2026-12-11; from nu-agent, github.com/mfnbc/nu-agent)
+
+- `crates/nu_plugin_ai_rag`: a vector store (SQLite, f32 vectors): `rag store`, `rag search` (cosine, top k, optional
+  source filter), `rag prune`. Build and register: `cargo build --release` there, then `plugin add
+  target/release/nu_plugin_ai_rag`. ai.nu loads without it; the RAG commands say so when it is missing.
+- `ai/rag.nu`: `ai-embed-batch` (texts in, vectors out, by the `embedder` purpose, batched; a refused batch is split, an
+  over-long text cut), `ai-rag-chunk` (Markdown by heading, then paragraphs to a size), `ai-rag-build` (a corpus from
+  {source, title, text}; chunks keyed by their text, only new ones embedded, stale ones pruned), `ai-rag-search`,
+  `ai-rag-list`, `ai-rag-drop`. Corpora in `$nu.data-dir/ai-rag/`.
+- `ai/data/tools/nushell.nu`: tools `search_nu_docs`, `nu_help` (the installed Nushell's help, in-process, plugins
+  included), `check_nu_syntax` (`nu --ide-check` diagnostics by line, plus command names that would run as missing
+  externals), `find_files`, `read_file` (within `$env.AI_CODE_DIR`), `propose_edit`, `propose_write` (to
+  `<path>.proposed`), `run_nu` (only when `$env.AI_CODE_ALLOW_RUN`).
+- `ai/code.nu`: `ai-rag-nushell` (the `nushell` corpus: every installed command's help, the book, cookbook, language
+  guide and two years of release notes from nushell.github.io), `ai-code` (a contract with tools as a loop: turn
+  limit, tools run in order, the session saved and resumable with `--resume`), `ai-code-proposals`.
+- `ai/data/contracts/nu_developer.toml`: the coding contract (Enact), with a Lessons section kept by the reviewer.
+- `ai/contract.nu`: contracts may declare Investigate and Enact (run by ai-code); ai-contract-ask stays Enrich.
+- `.claude/skills/ai-code/SKILL.md`: the reviewer's side (when to delegate, brief, review, tune).

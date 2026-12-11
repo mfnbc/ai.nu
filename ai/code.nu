@@ -1,0 +1,139 @@
+# Nushell coding by a local model under review (from nu-agent's developer, github.com/mfnbc/nu-agent).
+#
+# ai-rag-nushell builds the `nushell` corpus the model searches: the installed Nushell's help for every command
+# (exact for the version that runs the code) and the current documentation (book, cookbook, language guide, the
+# release notes of the last two years). ai-code runs a contract (nu-developer by default) as a tool loop: the model
+# reads the project, searches the documentation, checks its code with the parser, and proposes changes as
+# <path>.proposed files. Nothing it does writes a project file. The session is saved; ai-code --resume answers it.
+use base.nu [ai-req ai-call]
+use config.nu [ai-purpose-session]
+use contract.nu [ai-contract-load]
+use rag.nu [ai-rag-build]
+
+const CONTRACTS = (path self data/contracts)
+const DOCS_REPO = 'https://github.com/nushell/nushell.github.io.git'
+
+# Build or update the `nushell` corpus. Only changed passages are embedded again, so it is cheap to rerun after a
+# Nushell upgrade or a docs pull.
+export def ai-rag-nushell [
+    --purpose(-u): string = 'embedder'
+    --since: string = ''   # release notes from this date (YYYY-MM-DD); default two years back
+    --no-pull               # use the docs checkout as it is
+] {
+    let repo = ($nu.cache-dir | path join ai-rag nushell.github.io)
+    if not ($repo | path exists) {
+        mkdir ($repo | path dirname)
+        ^git clone -q --depth 1 $DOCS_REPO $repo
+    } else if not $no_pull {
+        do { cd $repo; ^git pull -q --ff-only } | complete | ignore
+    }
+    let since = if $since == '' { (date now) - 730day | format date '%Y-%m-%d' } else { $since }
+    # the documentation, English only (the translations live in their own top-level directories)
+    let docs = ([book cookbook lang-guide] | each {|d| glob ($repo | path join $d '**/*.md') } | flatten
+        | each {|f| let rel = ($f | path relative-to $repo)
+            {source: $"nushell.github.io/($rel)", title: (doc-title $f), text: (open --raw $f | strip-frontmatter)} })
+    let notes = (glob ($repo | path join blog '*.md')
+        | where {|f| let b = ($f | path basename); ($b =~ '^\d{4}-\d{2}-\d{2}-nushell_v?0_') and ($b | str substring 0..<10) >= $since }
+        | each {|f| let b = ($f | path basename)
+            {source: $"nushell.github.io/blog/($b)", title: $"Release notes ($b | parse -r 'nushell_v?(?<v>[\d_]+)' | get -o 0.v | default '' | str replace -a '_' '.')",
+             text: (open --raw $f | strip-frontmatter)} })
+    let v = (version | get version)
+    # every command this Nushell knows, its registered plugins' included
+    let help = (help commands | get name | each {|c|
+        try { {source: $"nu ($v) help: ($c)", title: $"help ($c)", text: (help ...($c | split row ' ') | ansi strip)} } catch { null } } | compact)
+    print -e $"nushell corpus: ($docs | length) pages, ($notes | length) release notes since ($since), ($help | length) commands' help \(nu ($v)\)"
+    $docs | append $notes | append $help
+        | ai-rag-build nushell --purpose $purpose --description $"Nushell ($v): help for every installed command; the book, cookbook and language guide; release notes since ($since)"
+}
+
+def strip-frontmatter [] { $in | str replace -r '(?s)\A---\n.*?\n---\n' '' }
+# A page's place (its directory); its own heading comes with each passage from the chunker. A page without a heading
+# gets its file name.
+def doc-title [f: string] {
+    let dir = ($f | path dirname | path basename)
+    if (open --raw $f | lines | any {|l| $l starts-with '# ' }) { $dir } else { $"($dir) › ($f | path parse | get stem)" }
+}
+
+def log-dir [] { $nu.data-dir | path join ai-code }
+
+# Ask a local model to write or change Nushell code, under a contract with tools (default nu-developer). Returns
+# {answer, proposals, turns, tools, log}: proposals are the <path>.proposed files written in this session, for the
+# reviewer to diff, apply (mv) or reject (rm). --resume <log> continues a session with the reviewer's answer as the
+# task.
+export def ai-code [
+    task: string
+    --dir(-d): path              # the project (default: the current directory)
+    --files(-f): list<string> = []   # files to put in front of the model at the start (relative to --dir)
+    --purpose(-u): string = 'reasoner'
+    --contract(-c): string = 'nu-developer'
+    --contracts: string          # the directory of the contract (default: ai.nu's own)
+    --max-turns: int             # default: the contract's max_iterations
+    --allow-run                  # let the model run Nushell snippets in the project (run_nu)
+    --no-think                   # ask without the model's thinking (faster, weaker)
+    --resume: path               # a saved session (its log) to continue
+    --quiet(-q)
+] {
+    let root = ($dir | default (pwd) | path expand)
+    let c = (ai-contract-load $contract --dir ($contracts | default $CONTRACTS))
+    if $c.action.verb not-in [Investigate Enact] { error make {msg: $"contract ($contract) is ($c.action.verb): ai-code runs Investigate and Enact"} }
+    let tools = ($c.action.tools | where {|t| $c.action.verb == 'Enact' or ($t | str starts-with 'propose') == false }
+        | where {|t| $allow_run or $t != 'run_nu' })
+    let s = (ai-purpose-session $purpose)
+    let max = ($max_turns | default ($c.action.max_iterations? | default 20))
+    let thinking = if $no_think { 1 } else { 2 }
+    $env.AI_CODE_DIR = $root
+    $env.AI_CODE_ALLOW_RUN = $allow_run
+    $env.AI_CODE_CORPUS = ($c.action.corpus? | default 'nushell')
+    let start = (date now)
+
+    # the opening: the task, the project's place, the files asked for
+    let shown = ($files | each {|f| let p = ($root | path join $f)
+        if ($p | path exists) { $"### ($f)\n```\n(open --raw $p)\n```" } else { $"### ($f) \(does not exist yet\)" } } | str join "\n\n")
+    let opening = ([$"Working directory: ($root)" $"Task: ($task)"] | append (if $shown != '' { [$"Files:\n\n($shown)"] } else { [] }) | str join "\n\n")
+    let fns = ($tools | each {|t| $env.AI_TOOLS | get -o $t | get -o schema | if $in == null { null } else { {type: function, function: ($in | select name description parameters)} } } | compact)
+    let log = if $resume != null { $resume | path expand } else {
+        mkdir (log-dir); (log-dir) | path join $"($start | format date '%Y%m%d-%H%M%S')-($task | str replace -ra '[^A-Za-z0-9]+' '-' | str substring 0..<40).nuon" }
+    mut req = if $resume != null {
+        let prev = (open $log)
+        $prev.req | ai-req $s -r user $task
+    } else {
+        null | ai-req $s | ai-req $s -r system $c.prompt.system | ai-req $s -r user $opening
+    } | upsert tools $fns | upsert tool_choice auto
+    mut used = (if $resume != null { open $log | get -o tools | default [] } else { [] })
+    mut answer = ''
+    mut turn = 0
+    while $turn < $max {
+        $turn += 1
+        let r = ($req | ai-call $s --quiet --tag $"ai-code ($contract)" --thinking $thinking)
+        if ($r.tools? | is-empty) { $answer = ($r.content | default ''); break }
+        $req = ($req | ai-req $s -r assistant ($r.content | default '') --tool-calls $r.tools)
+        for t in $r.tools {
+            let name = $t.function.name
+            let args = (try { $t.function.arguments | from json } catch { $t.function.arguments })
+            let out = if $name not-in $tools { $"Tool `($name)` is not available in this session." } else {
+                try { do ($env.AI_TOOLS | get $name | get handler) $args {} | into string } catch {|e| $"Error: ($e.msg)" } }
+            if not $quiet { print -e $"(ansi grey)[($turn)] ($name) ($args | to nuon | str substring 0..<160)(ansi reset)" }
+            $used ++= [{turn: $turn, tool: $name, args: $args, result: ($out | str substring 0..<400)}]
+            $req = ($req | ai-req $s -r tool $out --tool-call-id $t.id)
+        }
+        {task: $task, dir: $root, contract: $"($c.metadata.name) v($c.metadata.version)", model: $s.model, req: $req, tools: $used} | to nuon | save -f $log
+    }
+    if $answer == '' { $answer = $"(stopped after ($max) turns without a final answer)" }
+    let req_final = ($req | ai-req $s -r assistant $answer)
+    {task: $task, dir: $root, contract: $"($c.metadata.name) v($c.metadata.version)", model: $s.model, req: $req_final, tools: $used} | to nuon | save -f $log
+    # the session's own proposals (its propose_* calls that were recorded)
+    let proposals = ($used | where {|u| ($u.tool | str starts-with 'propose') and ($u.result | str starts-with 'Proposal recorded') }
+        | get args.path | uniq | each {|p| {path: $p, proposed: $"($p).proposed", new: (not ($root | path join $p | path exists))} })
+    {answer: $answer, proposals: $proposals, turns: $turn, tools: ($used | get tool | uniq --count | each {|x| $"($x.value) ($x.count)" } | str join ', '), log: $log}
+}
+
+# The proposals in a project (the <path>.proposed files), each with its diff against the file.
+export def ai-code-proposals [--dir(-d): path] {
+    let root = ($dir | default (pwd) | path expand)
+    cd $root
+    glob '**/*.proposed' --exclude [**/.git/** **/target/**] | each {|p|
+        let f = ($p | str replace -r '\.proposed$' '')
+        let d = if ($f | path exists) { do { ^diff -u $f $p } | complete | get stdout } else { $"new file\n(open --raw $p)" }
+        {path: ($f | path relative-to $root), diff: $d}
+    }
+}
