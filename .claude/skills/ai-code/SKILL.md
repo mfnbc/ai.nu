@@ -107,3 +107,9 @@ report in its order: security, correctness, maintainability, performance.
   - One gap: it loaded `use ai/code.nu *` (which fails in ai.nu: base.nu needs mod.nu), then tested on stand-in
     rows instead of its proposal. That became a Lesson (v8).
   - Compared with the one-shot briefs: v4 and v5 used 24 turns each and proposed nothing; v6, with the gate, took 16.
+- 2026-12-11, first project task (biblexicon translate.nu, the smoother's verb with no paradigm, 2 steps, v8):
+  step 1 was right as specified. In step 2 (compare all of Genesis 1 against the real project) it found a second,
+  pre-existing bug (`get -o ($i - 1)` at index 0 stops the smoother on a verse opening with a verb) and fixed it
+  minimally. 46 turns: run_nu's 4,000-character output cut both chapters off, so the full comparison was never
+  made, and it said so plainly. Brief comparisons so the run prints only the differences (compute the diff inside
+  run_nu); don't ask it to compare two long outputs.
