@@ -307,6 +307,23 @@ export def ai-code-log [
     | if $last != null { first $last } else { }
 }
 
+# The saved ai-code sessions, counted per contract version: one row per contract, with how many sessions ran it, the
+# mean turns per session (1 decimal), and how many of its sessions proposed at least one path. --since keeps only the
+# sessions from the last that long.
+export def ai-code-stats [
+    --since: duration            # only sessions whose `when` is within that duration of now
+] {
+    let cutoff = if $since != null { (date now) - $since } else { null }
+    ai-code-log
+    | where {|s| $cutoff == null or $s.when >= $cutoff }
+    | group-by --to-table contract
+    | each {|g| {contract: $g.contract,
+                 sessions: ($g.items | length),
+                 turns: ($g.items | get turns | math avg | math round --precision 1),
+                 proposed: ($g.items | where {|s| not ($s.proposed | is-empty) } | length)} }
+    | sort-by contract
+}
+
 # A task to the contract that fits it, the front door to ai.nu's contracts. Name the contract (-c), or let the finder
 # choose among those that can take this input: piped records go to an Enrich contract (one answer per record), a task
 # in words to an Investigate or Enact contract (a tool loop, ai-code). The choice is constrained to the contracts'

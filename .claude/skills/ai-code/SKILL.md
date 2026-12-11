@@ -101,3 +101,9 @@ report in its order: security, correctness, maintainability, performance.
   labelled the error on the flag's span. The one flaw was my spec's (LIKE for a substring); the `--resume` fix took 4
   turns. Real build, `plugin add`, and run on both corpora: all correct. The gate never fired: with a compiler in
   the loop, it proposes early on its own.
+- 2026-12-11, first stepped trial (`ai-code-stats`, 3 steps, contract v7, `--allow-run`): all three steps in 20 turns,
+  1m44s. It proposed, tried and extended at every step and said what it learned each time; no stalling, and the
+  gate never fired. The result was correct and idiomatic on the real logs (`group-by --to-table`, `math avg`).
+  - One gap: it loaded `use ai/code.nu *` (which fails in ai.nu: base.nu needs mod.nu), then tested on stand-in
+    rows instead of its proposal. That became a Lesson (v8).
+  - Compared with the one-shot briefs: v4 and v5 used 24 turns each and proposed nothing; v6, with the gate, took 16.

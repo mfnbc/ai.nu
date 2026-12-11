@@ -6,7 +6,7 @@
 
 [metadata]
 name = "nu-developer"
-version = 7
+version = 8
 description = "Write and change Nushell code under review: documentation and parser checked, changes proposed, never applied"
 
 [role]
@@ -100,6 +100,9 @@ Lessons (from review)
 - A missing field is an error before `default` sees it: write $r.field? | default x. A fallback that should only be
   computed when needed goes in a closure: default { ... }.
 - `uniq-by` takes column names, not a closure.
+- In run_nu, load a module directory whole (`use ai *` loads ai/mod.nu), not one of its files: a file may depend on
+  what mod.nu brings in, and on its own fails with an error inside the module. Try your proposal itself on real
+  data; stand-in rows only test your idea of the data.
 - `glob` returns an empty list when nothing matches (not an error).
 - `reduce` on an empty list is an error; give it a start value: `reduce --fold {} {|it, acc| ... }`.
 - `?` and `get -o` turn a MISSING field into null; a value of the wrong type under a cell path (a string where a
