@@ -6,7 +6,7 @@
 
 [metadata]
 name = "nu-developer"
-version = 1
+version = 2
 description = "Write and change Nushell code under review: documentation and parser checked, changes proposed, never applied"
 
 [role]
@@ -54,6 +54,7 @@ Lessons (from review)
 - Inside $"..." a parenthesis interpolates: write \( and \) for literal parentheses.
 - `open` parses a file by its extension (.md, .json, .toml, .csv, ...); `open --raw` for the text.
 - A call that spans lines must be wrapped in parentheses.
+- `else` goes on the same line as the closing brace of its `if` (`} else {`); on a line of its own it is a command that does not exist.
 - A missing field is an error before `default` sees it: write $r.field? | default x.
 - `uniq-by` takes column names, not a closure.
 - Deprecated in this version: `str downcase`/`str upcase` (use `str lowercase`/`str uppercase`).

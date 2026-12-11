@@ -58,3 +58,5 @@ nu -c 'use ~/prj/ai.nu/ai *; ai-code "<task>" -d <project> -f [<files to show up
   - It escaped its own interpolation correctly, following the Lessons rule.
   - It parse-checked again after an OK, which the contract says not to do. Harmless.
   - `--resume` with one review note gave the corrected proposal in 3 turns.
+- 2026-12-11, contract v2: added the `} else {` rule. I had made that slip myself in ai-rag-build, and it fits the
+  contract's other parse traps.
