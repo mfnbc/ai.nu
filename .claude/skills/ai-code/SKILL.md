@@ -113,3 +113,9 @@ report in its order: security, correctness, maintainability, performance.
   minimally. 46 turns: run_nu's 4,000-character output cut both chapters off, so the full comparison was never
   made, and it said so plainly. Brief comparisons so the run prints only the differences (compute the diff inside
   run_nu); don't ask it to compare two long outputs.
+- 2026-12-11, first Rust task in biblexicon (two chart rows for the Piel's virtual doubling, nu-plugin-developer v3, no
+  gate, no steps): exactly as briefed in 20 turns, with a test helper in the file's own style. Its compile check
+  couldn't run (cargo_check copied only the crate, and the crate's include_str! reaches the project root), and it said
+  so instead of claiming success. Fixed in the tool. Measured against BHSA, `pf_3ms_piel_virtual` was 53/53 and was
+  promoted; the other row's `???` code can't be judged there and stays a proposal. In Rust, given the grammar
+  exactly, it one-shots.

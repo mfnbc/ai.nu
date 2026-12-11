@@ -1,5 +1,5 @@
 # Tools for Rust work under review (Nushell plugins): the compiler's verdict on the proposals without applying them.
-# cargo_check copies the crate to a scratch directory, lays every <path>.proposed over its file, and runs cargo check
+# cargo_check copies the working directory to a scratch directory, lays every <path>.proposed over its file, and runs cargo check
 # (or cargo test, when the session allows running code) there. The build shares the crate's own target directory,
 # so dependencies stay compiled; check and test builds never touch the release binaries a shell has registered.
 use ../../config.nu *
@@ -23,8 +23,10 @@ export-env {
             if not ($dir | path join Cargo.toml | path exists) { return $"No Cargo.toml in ($x.crate)" }
             let tests = ($x.tests? | default false)
             if $tests and not ($env.AI_CODE_ALLOW_RUN? | default false) { return "Running tests is not allowed in this session; cargo_check without tests compiles only." }
-            let sc = (proposal-scratch $dir check)
-            let scratch = $sc.path
+            # the whole working directory is copied (a crate may read files outside its own directory: include_str!,
+            # build scripts), and cargo runs in the crate's place inside the copy
+            let sc = (proposal-scratch $root check)
+            let scratch = ($sc.path | path join ($dir | path relative-to $root))
             let cmd = if $tests { [test --message-format short] } else { [check --all-targets --message-format short] }
             let r = (with-env {CARGO_TARGET_DIR: ($dir | path join target)} { do { cd $scratch; ^timeout 900 cargo ...$cmd } | complete })
             # the diagnostics (cargo writes them to stderr), without the progress lines
