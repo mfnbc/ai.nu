@@ -38,12 +38,8 @@ export def ai-rag-nushell [
         | each {|f| let b = ($f | path basename)
             {source: $"nushell.github.io/blog/($b)", title: $"Release notes ($b | parse -r 'nushell_v?(?<v>[\d_]+)' | get -o 0.v | default '' | str replace -a '_' '.')",
              text: (open --raw $f | strip-frontmatter)} })
-    # the reference files of the coding contract's standards (nushell-craft's nushell-pro), under the repository's name
-    let standards = (ai-contract-load nu-developer --dir $CONTRACTS | get -o standards | default [] | each {|st|
-        let d = (standard-checkout $st.repo)
-        let name = ($d | path basename)
-        $st.references? | default [$st.file] | each {|g| glob ($d | path join $g) } | flatten | uniq | each {|f| let rel = ($f | path relative-to $d)
-            {source: $"($name)/($rel)", title: $"($name) › ($rel | path parse | get stem)", text: (open --raw $f | strip-frontmatter)} } } | flatten)
+    # the coding contract's standards' references (nushell-pro, nushell-style, nushell-usage)
+    let standards = (standards-references nu-developer)
     let v = (version | get version)
     # every command this Nushell knows, its registered plugins' included
     let help = (help commands | get name | each {|c|
@@ -51,6 +47,50 @@ export def ai-rag-nushell [
     print -e $"nushell corpus: ($docs | length) pages, ($notes | length) release notes since ($since), ($help | length) commands' help \(nu ($v)\), ($standards | length) standards' references"
     $docs | append $notes | append $help | append $standards
         | ai-rag-build nushell --purpose $purpose --batch $batch --description $"Nushell ($v): help for every installed command; the book, cookbook and language guide; release notes since ($since); the coding standards' references"
+}
+
+# Build or update the `nu-plugin` corpus for plugin work in Rust: the nu-plugin and nu-protocol sources (doc comments
+# and signatures) at the installed Nushell's version, Nushell's example plugins at its tag, the book's and the
+# contributor book's plugin chapters, and the plugin contract's standards' references.
+export def ai-rag-nu-plugin [
+    --purpose(-u): string = 'embedder'
+    --batch: int = 32
+] {
+    let v = (version | get version)
+    let reg = (glob ($nu.home-dir | path join .cargo registry src '*') | where {|d| ($d | path join $"nu-plugin-($v)" | path exists) } | get -o 0)
+    if $reg == null { error make {msg: $"nu-plugin ($v) is not in the cargo registry: build any crate that depends on it first \(cargo fetch\)"} }
+    # what a plugin author touches: nu-plugin whole; of nu-protocol the values, pipelines, signatures, types, errors
+    let protocol = [value/**/*.rs pipeline/**/*.rs plugin/**/*.rs signature.rs syntax_shape.rs ty.rs example.rs span.rs errors/labeled_error.rs]
+    let crates = (glob ($reg | path join $"nu-plugin-($v)" src '**/*.rs') | each {|f| {crate: $"nu-plugin-($v)", file: $f} }
+        | append ($protocol | each {|g| glob ($reg | path join $"nu-protocol-($v)" src $g) } | flatten | each {|f| {crate: $"nu-protocol-($v)", file: $f} })
+        | where {|c| not ($c.file | path basename | str starts-with 'test') }
+        | each {|c| let rel = ($c.file | path relative-to ($reg | path join $c.crate))
+            {source: $"($c.crate)/($rel)", title: $"($c.crate) › ($rel)", text: (open --raw $c.file)} })
+    # Nushell's example plugins at the matching tag
+    let ex = ($nu.cache-dir | path join ai-rag $"nushell-plugins-($v)")
+    if not ($ex | path exists) {
+        ^git clone -q --depth 1 --branch $v --filter=blob:none --sparse https://github.com/nushell/nushell.git $ex
+        do { cd $ex; ^git sparse-checkout set crates/nu_plugin_example crates/nu_plugin_custom_values crates/nu_plugin_formats } | complete | ignore
+    }
+    let examples = (glob ($ex | path join crates '**/*.rs') | each {|f| let rel = ($f | path relative-to $ex)
+        {source: $"nushell@($v)/($rel)", title: $"example › ($rel)", text: (open --raw $f)} })
+    let repo = ($nu.cache-dir | path join ai-rag nushell.github.io)
+    let guides = ([book/plugins.md contributor-book/plugins.md contributor-book/plugin_protocol_reference.md]
+        | each {|g| $repo | path join $g } | where {|f| $f | path exists }
+        | each {|f| {source: $"nushell.github.io/($f | path relative-to $repo)", title: (doc-title $f), text: (open --raw $f | strip-frontmatter)} })
+    let standards = (standards-references nu-plugin-developer)
+    print -e $"nu-plugin corpus: ($crates | length) crate files, ($examples | length) example files, ($guides | length) guides, ($standards | length) standards' references \(nu ($v)\)"
+    $crates | append $examples | append $guides | append $standards
+        | ai-rag-build nu-plugin --purpose $purpose --batch $batch --description $"Nushell ($v) plugins: nu-plugin and nu-protocol source, the example plugins, the plugin guides, the standards' references"
+}
+
+# The reference files of a contract's standards, as corpus sources under each repository's name.
+def standards-references [contract: string] {
+    ai-contract-load $contract --dir $CONTRACTS | get -o standards | default [] | each {|st|
+        let d = (standard-checkout $st.repo)
+        let name = ($d | path basename)
+        $st.references? | default [$st.file] | each {|g| glob ($d | path join $g) } | flatten | uniq | each {|f| let rel = ($f | path relative-to $d)
+            {source: $"($name)/($rel)", title: $"($name) › ($rel | path parse | get stem)", text: (open --raw $f | strip-frontmatter)} } } | flatten
 }
 
 def strip-frontmatter [] { $in | str replace -r '(?s)\A---\n.*?\n---\n' '' }

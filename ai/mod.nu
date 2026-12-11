@@ -8,6 +8,7 @@ export-env {
     use data/tools/programming.nu
     use data/tools/clipboard.nu
     use data/tools/nushell.nu
+    use data/tools/rust.nu
     $env.AI_CONFIG = {
         # the longest a request may take before it fails (and can be retried) rather than hang
         request_timeout: 15min

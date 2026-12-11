@@ -13,9 +13,12 @@ It never writes a project file. I decide what is applied.
 
 - Delegate Nushell-only work with a clear specification: new commands, scripts, data transforms, small refactors in
   `.nu` files.
+- Delegate Rust plugin work too, under `-c nu-plugin-developer`. That runs on the `nu-plugin` corpus, and `cargo_check`
+  compiles its proposals on a scratch copy.
+  - Review the diff, build for real (`cargo build --release`), `plugin add`, and run the command on real data before
+    applying anything. A plugin that compiles can still be wrong.
 - Keep it myself when:
-  - the change is in Rust (plugins);
-  - it is byte-level Hebrew work, which belongs in Rust anyway;
+  - it is byte-level Hebrew work, where a subtle mistake corrupts data silently (or delegate it and test exhaustively);
   - it needs a judgment of method;
   - it spans many files and depends on a design that is still in my head.
 - The reasoner must be up: `ai-purpose` lists it.
@@ -71,3 +74,5 @@ report in its order: security, correctness, maintainability, performance.
   contract's other parse traps.
 - 2026-12-11, contract v3: follows nushell-pro. Its `default { ... }` rule refined my Lesson on `default`.
 - 2026-12-11, contract v4: adds nushell-style and nushell-usage, with an explicit order of precedence.
+- 2026-12-11: plugin work delegated too (nu-plugin-developer v1). On cargo_check's own first test, my code broke
+  the `} else {` rule I had just given the coder, which says something about the rule's value.

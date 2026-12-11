@@ -44,7 +44,7 @@ def ok-path [p: string] { let a = (inside $p); if $a == null { error make {msg: 
 export-env {
     ai-config-env-tools search_nu_docs {
         schema: {
-            description: "Search the current Nushell documentation (the book, cookbook, language guide, recent release notes, and the installed Nushell's own `help` for every command) by meaning. Use it before writing any command or flag you are not certain of: Nushell changes between releases and your memory of it may be out of date."
+            description: "Search this session's documentation by meaning. For Nushell work: the book, cookbook, language guide, recent release notes, every installed command's help, and the coding standards. For plugin work: the nu-plugin and nu-protocol source with its doc comments, Nushell's example plugins, the plugin guides. Use it before writing any command, flag, type or method you are not certain of: these change between releases and your memory of them may be out of date."
             parameters: {type: object, properties: {
                 query: {type: string, description: "What you want to do or know, in plain words (e.g. 'parse a CSV string into a table', 'optional cell path access')"}
                 k: {type: integer, description: "How many passages (default 5)"}

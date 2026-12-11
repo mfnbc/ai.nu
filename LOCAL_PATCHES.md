@@ -96,3 +96,19 @@ handler call. Worth reporting upstream or opening a PR against fj0r/ai.nu.
   nushell-usage. A section name ending in `*` takes every section beginning with it. All three repositories'
   references go in the corpus. Linked as Claude skills too: nushell-style, nushell-usage, and nushell-plugin-builder
   (YPares, for the Rust plugins, which stay the reviewer's work).
+
+## Rust plugin work under review (2026-12-11)
+
+- `ai/data/tools/rust.nu`: `cargo_check` compiles a crate with the proposals applied. It works on a scratch copy
+  (rsync), lays each `<path>.proposed` over its file, and shares the crate's own target directory, so a warm check
+  takes under a second. Check and debug-test builds never touch the release binaries a shell has registered.
+  `tests: true` runs `cargo test`, but only when the session allows running code.
+- `ai/data/contracts/nu_plugin_developer.toml`: the plugin contract (Enact, 40 turns), with YPares' nushell-plugin-builder
+  as its standard. Its workflow loops propose, then cargo_check, until the crate compiles.
+- `ai-rag-nu-plugin`: the `nu-plugin` corpus. It holds:
+  - nu-plugin, whole, and the parts of nu-protocol a plugin author touches (values, pipelines, signatures, types,
+    spans, examples, LabeledError, plugin), at the installed version, from the cargo registry;
+  - Nushell's example plugins at the matching tag;
+  - the book's and contributor book's plugin chapters;
+  - the standard's references.
+- The search tool's description now covers both corpora; the session's contract picks which.
