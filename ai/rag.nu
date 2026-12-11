@@ -31,17 +31,25 @@ export def ai-embed-batch [
     $texts | chunks $batch | each {|b| embed-chunk $s ($b | each {|t| $"($prefix)($t)" }) } | flatten
 }
 
-def embed-chunk [s, texts: list<string>] {
+def embed-chunk [s, texts: list<string>, --tries: int = 0] {
     let r = (http post -e -f -t application/json -m ($env.AI_CONFIG?.request_timeout? | default 15min)
         --headers [Authorization $"Bearer ($s.api_key? | default '')"]
         $"($s.baseurl)/embeddings" {model: $s.model, input: $texts, encoding_format: float})
     if $r.status == 200 { return ($r.body.data | sort-by index | get embedding) }
+    let why = ($r.body | to json -r | str substring 0..300)
+    # a server failure (5xx: a crashed device, an overloaded server) is retried, then reported; never a reason to cut
+    # the text, which would store a vector of part of it under the whole text's key
+    if $r.status >= 500 {
+        if $tries < 3 { sleep (5sec * ($tries + 1)); return (embed-chunk $s $texts --tries ($tries + 1)) }
+        error make {msg: $"embedding server failed \(HTTP ($r.status)\): ($why)"}
+    }
+    # a refusal (4xx): the batch, or a text, is larger than the server's context; split the batch, else cut the text
     if ($texts | length) > 1 {
         let h = (($texts | length) / 2 | math ceil)
         return ((embed-chunk $s ($texts | first $h)) | append (embed-chunk $s ($texts | skip $h)))
     }
     let t = ($texts | first)
-    if ($t | str length) < 200 { error make {msg: $"embedding refused: ($r.body | to json -r | str substring 0..300)"} }
+    if ($t | str length) < 200 { error make {msg: $"embedding refused \(HTTP ($r.status)\): ($why)"} }
     embed-chunk $s [($t | str substring 0..<(($t | str length) / 2 | math floor))]
 }
 
