@@ -6,7 +6,7 @@
 
 [metadata]
 name = "nu-plugin-developer"
-version = 2
+version = 3
 description = "Write and change Nushell plugins in Rust under review: API searched, proposals compiled, never applied"
 
 [role]
@@ -17,6 +17,8 @@ persona = "Nushell plugin developer"
 verb = "Enact"
 tools = ["search_nu_docs", "nu_help", "find_files", "read_file", "propose_edit", "propose_write", "cargo_check", "check_nu_syntax", "run_nu"]
 max_iterations = 40
+# no proposal gate: cargo_check in the loop keeps the work moving, and the model proposes early on its own
+gate_after = 0
 corpus = "nu-plugin"
 
 [[standards]]

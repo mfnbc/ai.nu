@@ -203,13 +203,15 @@ export def ai-code [
     mut lookups = 0       # consecutive turns that only looked things up
     mut unproposed = 0    # consecutive turns without a proposal (Enact)
     let enact = ($c.action.verb == 'Enact')
+    # the contract may set its own gate (action.gate_after; 0 turns it off: a compiler in the loop keeps the work moving)
+    let gate = ($c.action.gate_after? | default $GATE_AFTER)
     while $step_turn < $max {
         $turn += 1
         $step_turn += 1
         # an Enact session that goes too long without proposing is gated: the tools close but for proposing (and, before
         # the last two turns, reading and parse-checking) until it proposes. The server does not enforce the offered
         # list, so a call to a closed tool is refused below.
-        let open = if not $enact { $tools } else if $step_turn >= $max - 1 { $tools | where {|t| $t | str starts-with 'propose' } } else if $unproposed >= $GATE_AFTER { $tools | where {|t| ($t | str starts-with 'propose') or $t in [read_file check_nu_syntax] } } else { $tools }
+        let open = if not $enact { $tools } else if $step_turn >= $max - 1 { $tools | where {|t| $t | str starts-with 'propose' } } else if $gate > 0 and $unproposed >= $gate { $tools | where {|t| ($t | str starts-with 'propose') or $t in [read_file check_nu_syntax] } } else { $tools }
         $req = ($req | upsert tools ($fns | where {|f| $f.function.name in $open }))
         let r = ($req | ai-call $s --quiet --tag $"ai-code ($contract)" --thinking $thinking)
         # a tool call written out as text (the chat template's markup in the answer) is no answer: send it back
@@ -246,7 +248,7 @@ export def ai-code [
             let notes = ([
                 (if $before != null { $"You made this exact call at turn ($before); its answer has not changed." })
                 (if $t.index == $last and $lookups >= 5 { $"($lookups) turns of lookups in a row. What the documentation has not settled by now, it will not: try it with run_nu if this session has it, otherwise write the code so that both outcomes are handled, and tell the reviewer. Then propose." })
-                (if $t.index == $last and $enact and $unproposed + 1 == $GATE_AFTER - 2 { $"($unproposed + 1) turns without a proposal; in two more, the tools close until you propose. Propose a complete first version and refine it by proposing again \(each proposal builds on the last\)." })
+                (if $t.index == $last and $enact and $gate > 0 and $unproposed + 1 == $gate - 2 { $"($unproposed + 1) turns without a proposal; in two more, the tools close until you propose. Propose a complete first version and refine it by proposing again \(each proposal builds on the last\)." })
                 (if $t.index == $last and $enact and $step_turn == $max - 2 { "Two turns are left, and from the next one only the propose tools remain. Propose what you have, and say what is unsure." })
             ] | compact)
             let out = if ($notes | is-empty) { $result } else { $"($result)\n\n[Note from the loop: ($notes | str join ' ')]" }
