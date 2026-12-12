@@ -150,7 +150,7 @@ def post-retry [session, req, tries: int = 0] {
         ] $"($session.baseurl)/chat/completions" $req
     } catch {|e|
         # nushell reports it as "I/O error" with the cause (timed_out, connection refused) in the error's detail
-        let why = ($e | to json -r)
+        let why = $"($e.msg) ($e.debug? | default '')"
         if $tries < 3 and ($why =~ '(?i)timed?_? ?out|connect|refused|unreachable|reset') {
             print -e $"(ansi grey)request failed to connect \(($e.msg | str substring 0..<60)\), retrying in ((15 * ($tries + 1)) | into string)s(ansi reset)"
             sleep (15sec * ($tries + 1))
