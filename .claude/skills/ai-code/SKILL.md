@@ -44,6 +44,22 @@ nu -c 'use ~/prj/ai.nu/ai *; ai-code "<task>" -d <project> -f [<files to show up
   allow it when nothing the task touches writes outside the project.
 - A long task goes in a background Bash call. Its log is in `$nu.data-dir/ai-code/`.
 
+### Quick mode: try, check, correct (2026-12-12)
+
+The more a brief tells Qwen, the more it deliberates; on a real brief one turn thought until it timed out. What
+works better is a terse task and the tools doing the correcting:
+
+```nu
+ai-code "<the change in one or two sentences>" -d <project> --allow-run --no-think --try "<code that exercises it>"
+```
+
+- After every turn that proposes, the loop parse-checks each proposed .nu file and runs `--try` against the
+  proposals in the scratch copy, and gives the results back as facts; the model fixes what failed.
+- The `--try` code is where the specification lives: it should print what must be true (a comparison with the real
+  output, a count), so a failure says exactly what is wrong.
+- Data the code reads is linked into the copy by the project's `.ai-code-link`; outputs go to paths in the copy.
+- `--turn-tokens` (16k) caps a turn; a turn that only thought is asked to act.
+
 ## Review
 
 Review against the coder's standards, which are also my skills: nushell-pro (hustcer/nushell-craft) on correctness

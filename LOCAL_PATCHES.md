@@ -163,3 +163,6 @@ handler call. Worth reporting upstream or opening a PR against fj0r/ai.nu.
 - `.ai-code-link` (2026-12-12): directories a project lists there are symlinked into ai-code's scratch copy, so the
   coder runs its code on real data; writes through a link reach the real files, so code under test takes its output
   paths as flags (nu-developer v9's Lessons say so, with the empty `math` and record-literal edits).
+- ai-code's automatic checks (2026-12-12): after a turn that proposes, each proposed .nu file is parse-checked and
+  `--try <code>` runs against the proposals in the scratch copy; the results go back to the model. With `--no-think`
+  and a terse task this is the quick mode: try, check, correct.

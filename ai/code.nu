@@ -9,6 +9,8 @@ use base.nu [ai-req ai-call]
 use config.nu [ai-purpose-session]
 use contract.nu [ai-contract-load ai-contract-list ai-contract-ask ai-contract-decide ai-ask-batch ai-json cmpl-contract]
 use rag.nu [ai-rag-build]
+use data/tools/nushell.nu [nu-check]
+use data/tools/scratch.nu [proposal-scratch]
 
 const CONTRACTS = (path self data/contracts)
 const DOCS_REPO = 'https://github.com/nushell/nushell.github.io.git'
@@ -165,6 +167,8 @@ export def ai-code [
     --allow-run                  # let the model run Nushell snippets in the project (run_nu)
     --no-think                   # ask without the model's thinking (faster, weaker)
     --turn-tokens: int = 16000   # the most one turn may generate, thinking included (unbounded, a runaway think outlasted the request timeout)
+    --try: string                # Nushell run in the scratch copy (the proposals applied) after every turn that proposes;
+                                 # its output goes back to the model with the parse checks (needs --allow-run)
     --resume: path               # a saved session (its log) to continue
     --quiet(-q)
 ] {
@@ -275,6 +279,24 @@ export def ai-code [
             ] | compact)
             let out = if ($notes | is-empty) { $result } else { $"($result)\n\n[Note from the loop: ($notes | str join ' ')]" }
             $req = ($req | ai-req $s -r tool $out --tool-call-id $t.item.id)
+        }
+        # after a turn that proposed, the loop checks for the model: each proposed .nu file parse-checked whole, and the
+        # --try code run against the proposals; the results go back as facts, so a quick try is corrected by the tools
+        let proposed = ($r.tools | where {|t| $t.function.name | str starts-with 'propose' } | each {|t| try { $t.function.arguments | from json | get path } catch { null } } | compact | uniq)
+        if ($proposed | is-not-empty) {
+            let checks = ($proposed | where {|p| $p | str ends-with '.nu' } | each {|p| let f = ($root | path join $"($p).proposed")
+                if ($f | path exists) { $"Parse check of ($p): (nu-check (open --raw $f) --near ($root | path join $p))" } else { null } } | compact)
+            let tried = (if $try == null or not $allow_run { [] } else {
+                let sc = (proposal-scratch $root run)
+                let t = (do { cd $sc.path; ^timeout 120 nu -c $try } | complete)
+                [$"Try \(($try | str substring 0..<120)\): exit ($t.exit_code)
+($t.stdout | ansi strip | str substring 0..<2500)
+($t.stderr | ansi strip | str substring 0..<1500)"] })
+            let facts = ($checks | append $tried)
+            if ($facts | is-not-empty) {
+                $req = ($req | ai-req $s -r user $"[Automatic checks after your proposal]\n($facts | str join "\n\n")\nFix what failed with another proposal; when all pass, answer briefly.")
+                if not $quiet { print -e $"(ansi grey)[($turn)] checks: ($facts | each {|f| $f | lines | first } | str join ' | ' | str substring 0..<200)(ansi reset)" }
+            }
         }
         $unproposed = if ($r.tools | any {|t| $t.function.name | str starts-with 'propose' }) { 0 } else { $unproposed + 1 }
         {task: $task, steps: $steps, dir: $root, contract: $"($c.metadata.name) v($c.metadata.version)", standards: ($standards | get source), model: $s.model, req: $req, tools: $used} | to nuon | save -f $log
