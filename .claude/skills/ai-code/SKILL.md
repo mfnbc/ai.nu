@@ -147,3 +147,9 @@ report in its order: security, correctness, maintainability, performance.
 - 2026-12-12: a `--try` runs in the scratch copy, so it may read only what the copy holds: directories in the
   project's .ai-code-ignore are absent (biblexicon's scratch/), unless linked by .ai-code-link. A try reading
   scratch/ failed with "file not found" and the model spent its turns on it; give such inputs by absolute path.
+- 2026-12-12: a try that needs the project's data (biblexicon's lexicon.db, scratch/) fails in the scratch copy with
+  "file not found"; run such a try in the real tree after applying, and keep the in-loop try to what the copy holds.
+- 2026-12-12: the model wrote `'["\'"]'` in a single-quoted Nushell regex; `\'` ends the string there, and the
+  parse still passed. Review every regex literal; prefer a class like `[^\p{L}\p{N}]` over listing quote marks.
+- 2026-12-12: when a turn proposes a new module and the mod.nu line that imports it, the parse check of mod.nu reports
+  "Module not found" (it checks before the new file exists beside it). Known false alarm; the model wasted turns on it.
