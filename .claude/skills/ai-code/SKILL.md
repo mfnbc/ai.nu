@@ -55,8 +55,9 @@ ai-code "<the change in one or two sentences>" -d <project> --allow-run --no-thi
 
 - After every turn that proposes, the loop parse-checks each proposed .nu file and runs `--try` against the
   proposals in the scratch copy, and gives the results back as facts; the model fixes what failed.
-- The `--try` code is where the specification lives: it should print what must be true (a comparison with the real
-  output, a count), so a failure says exactly what is wrong.
+- The `--try` code is where the specification lives: it must FAIL (`error make`) when the result is wrong, a
+  comparison with the real output or an expected count, so the exit code tells the model. A try that only prints let
+  an empty matrix pass as "exit 0" (link-records, 2026-12-12).
 - Data the code reads is linked into the copy by the project's `.ai-code-link`; outputs go to paths in the copy.
 - `--turn-tokens` (16k) caps a turn; a turn that only thought is asked to act.
 
