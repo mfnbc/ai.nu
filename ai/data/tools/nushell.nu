@@ -24,9 +24,19 @@ def inside [p: string] {
 # that file's directory, so its `use` paths resolve, and the commands that file (or its proposal) defines count as known.
 export def nu-check [code: string, --near: string] {
     let dir = if $near != null and ($near | path dirname | path exists) { $near | path dirname } else { $nu.temp-dir? | default '/tmp' }
+    let defs_in = {|text: string| $text | parse --regex '(?m)^\s*(?:export\s+)?def\s+(?:--\w+\s+)*[\x27"]?([^\s\x27"\[]+)' | get capture0 }
     let defined = if $near == null { [] } else {
-        [$near $"($near).proposed"] | where {|f| $f | path exists } | each {|f| open --raw $f }
-            | parse --regex '(?m)^\s*(?:export\s+)?def\s+(?:--\w+\s+)*[\x27"]?([^\s\x27"\[]+)' | get capture0 | uniq }
+        let texts = ([$near $"($near).proposed"] | where {|f| $f | path exists } | each {|f| open --raw $f })
+        # the commands the file imports: `use ./m.nu [a b]` names them, `use ./m.nu *` takes every def of m.nu
+        let uses = ($texts | each {|t| $t | parse --regex '(?m)^\s*(?:export\s+)?use\s+(?<m>\S+)\s+(?<what>\[[^\]]*\]|\*)' } | flatten)
+        let imported = ($uses | each {|u|
+            if $u.what == '*' {
+                let f = ($near | path dirname | path join ($u.m | str trim -c '"' | str trim -c "'"))
+                let f = (if ($f | path exists) { $f } else if ($"($f).nu" | path exists) { $"($f).nu" } else if ($f | path join mod.nu | path exists) { $f | path join mod.nu } else { '' })
+                if $f == '' { [] } else { do $defs_in (open --raw $f) }
+            } else { $u.what | str trim -c '[' | str trim -c ']' | split row -r '\s+' | where {|x| $x != '' } | each {|x| $x | str trim -c '"' } }
+        } | flatten)
+        $texts | each {|t| do $defs_in $t } | flatten | append $imported | uniq }
     let f = (mktemp --tmpdir-path $dir --suffix .nu .ai-code-check-XXXXXXXX)
     $code | save -f --raw $f
     let r = (do { ^nu --no-config-file --ide-check 50 $f } | complete)
