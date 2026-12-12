@@ -164,6 +164,7 @@ export def ai-code [
     --max-turns: int             # per step; default: the contract's max_iterations
     --allow-run                  # let the model run Nushell snippets in the project (run_nu)
     --no-think                   # ask without the model's thinking (faster, weaker)
+    --turn-tokens: int = 16000   # the most one turn may generate, thinking included (unbounded, a runaway think outlasted the request timeout)
     --resume: path               # a saved session (its log) to continue
     --quiet(-q)
 ] {
@@ -197,7 +198,7 @@ export def ai-code [
         $prev.req | ai-req $s -r user $task
     } else {
         null | ai-req $s | ai-req $s -r system $system | ai-req $s -r user $opening
-    } | upsert tools $fns | upsert tool_choice auto
+    } | upsert tools $fns | upsert tool_choice auto | upsert max_tokens $turn_tokens
     mut used = (if $resume != null { open $log | get -o tools | default [] } else { [] })
     mut answer = ''
     mut answers = []      # each step's answer
@@ -229,6 +230,12 @@ export def ai-code [
             if not $quiet { print -e $"(ansi grey)[($turn)] context trimmed(ansi reset)" }
         }
         let r = ($req | ai-call $s --quiet --tag $"ai-code ($contract)" --thinking $thinking)
+        # a turn that spent its tokens thinking and said nothing (no answer, no tool call) is no answer: ask it to act
+        if ($r.tools? | is-empty) and (($r.content | default '') | str trim) == '' {
+            $req = ($req | ai-req $s -r user "Your last turn ran out of room while thinking and produced nothing. Think less: take the next concrete step now, with a tool call.")
+            if not $quiet { print -e $"(ansi grey)[($turn)] a turn that only thought: asked to act(ansi reset)" }
+            continue
+        }
         # a tool call written out as text (the chat template's markup in the answer) is no answer: send it back
         if ($r.tools? | is-empty) and (($r.content | default '') =~ '<tool_call>|<function=') {
             $req = ($req | ai-req $s -r assistant ($r.content | default '') | ai-req $s -r user "That tool call was written as text, so it was not made. Make it as a tool call.")
