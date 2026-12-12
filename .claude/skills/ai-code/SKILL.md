@@ -144,3 +144,6 @@ report in its order: security, correctness, maintainability, performance.
   record literal's first line deleted by an edit and an empty `math sum` unguarded (a contract Lesson it still
   missed). Proposals that restructure a record literal need the whole literal in old_string. And when a server seems
   silent: an orphaned client from before the request timeout held the reasoner's single slot for two days (`ss -tnp`).
+- 2026-12-12: a `--try` runs in the scratch copy, so it may read only what the copy holds: directories in the
+  project's .ai-code-ignore are absent (biblexicon's scratch/), unless linked by .ai-code-link. A try reading
+  scratch/ failed with "file not found" and the model spent its turns on it; give such inputs by absolute path.
