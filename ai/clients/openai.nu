@@ -140,11 +140,25 @@ export def merge-tools [tools] {
     }
 }
 
+# The request, sent again when the connection itself fails (a timeout or refusal before any answer: a flapping
+# network link dropped whole sessions), up to four tries with a growing wait; an answer that started is not retried.
+def post-retry [session, req, tries: int = 0] {
+    try {
+        # a time limit on every request: a connection the server drops silently (a restart) would otherwise hang forever
+        http post -r -e -t application/json -m ($env.AI_CONFIG?.request_timeout? | default 15min) --headers [
+                Authorization $"Bearer ($session.api_key)"
+        ] $"($session.baseurl)/chat/completions" $req
+    } catch {|e|
+        if $tries < 3 and ($e.msg =~ '(?i)timed? ?out|connect|refused|unreachable|reset') {
+            print -e $"(ansi grey)request failed to connect \(($e.msg | str substring 0..<60)\), retrying in ((15 * ($tries + 1)) | into string)s(ansi reset)"
+            sleep (15sec * ($tries + 1))
+            post-retry $session $req ($tries + 1)
+        } else { error make {msg: $e.msg} }
+    }
+}
+
 export def raw-call [session req] {
-    # a time limit on every request: a connection the server drops silently (a restart) would otherwise hang forever
-    http post -r -e -t application/json -m ($env.AI_CONFIG?.request_timeout? | default 15min) --headers [
-            Authorization $"Bearer ($session.api_key)"
-    ] $"($session.baseurl)/chat/completions" $req
+    post-retry $session $req
     | lines
     | each {|i|
         let x = $i | parse -r '.*?(?<data>\{.*)'
