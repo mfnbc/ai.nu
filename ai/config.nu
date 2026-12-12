@@ -252,7 +252,8 @@ export def ai-discover [
     let purposes = sqlx 'select name, provider, model from purpose'
     let served = $providers | par-each {|p|
         let headers = if ($p.api_key | is-empty) or $p.api_key == 'none' { {} } else { {Authorization: $"Bearer ($p.api_key)"} }
-        let r = try { http get -H $headers -m 10sec $"($p.baseurl)/models" | get data } catch { null }
+        # an OpenAI-style list ({data: [{id}]}), or a System One server's ({models: [{name}]}, CLM)
+        let r = try { http get -H $headers -m 10sec $"($p.baseurl)/models" | if 'data' in ($in | columns) { get data } else { get models | each {|m| $m | insert id $m.name } } } catch { null }
         if $r == null {
             [{provider: $p.name, model: '', status: unreachable, known: false, purposes: []}]
         } else {
