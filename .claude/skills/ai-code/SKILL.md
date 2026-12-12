@@ -123,3 +123,7 @@ report in its order: security, correctness, maintainability, performance.
   After the trimming fix, the second spent 58 of 60 turns reading it in 12-line slices, and only wrote binyan.rs at
   the end (the types wrong: usize for i64, a Heritage for a &str). Without a gate, a multi-file brief with a large
   unfamiliar file needs steps, one file each, with the line ranges given in the step.
+- 2026-12-11, primary-sense weighting (biblexicon senses.nu, 2 steps): step 1 right; step 2 ran out of turns with the
+  record literal's first line deleted by an edit and an empty `math sum` unguarded (a contract Lesson it still
+  missed). Proposals that restructure a record literal need the whole literal in old_string. And when a server seems
+  silent: an orphaned client from before the request timeout held the reasoner's single slot for two days (`ss -tnp`).
