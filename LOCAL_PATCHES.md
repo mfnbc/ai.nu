@@ -160,3 +160,6 @@ handler call. Worth reporting upstream or opening a PR against fj0r/ai.nu.
 - Contracts: verb `Decide` (`[state] fields`, `[questions.<id>]` with type, question, answers/yes/no/levels and a
   `threshold`); `ai-contract-decide` returns the answers, `decided` (null below the threshold) and `open`; no
   `[prompt]` needed. `ai-task` routes piped records to Enrich or Decide contracts.
+- `.ai-code-link` (2026-12-12): directories a project lists there are symlinked into ai-code's scratch copy, so the
+  coder runs its code on real data; writes through a link reach the real files, so code under test takes its output
+  paths as flags (nu-developer v9's Lessons say so, with the empty `math` and record-literal edits).

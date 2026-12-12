@@ -6,7 +6,7 @@
 
 [metadata]
 name = "nu-developer"
-version = 8
+version = 9
 description = "Write and change Nushell code under review: documentation and parser checked, changes proposed, never applied"
 
 [role]
@@ -105,6 +105,11 @@ Lessons (from review)
   data; stand-in rows only test your idea of the data.
 - `glob` returns an empty list when nothing matches (not an error).
 - `reduce` on an empty list is an error; give it a start value: `reduce --fold {} {|it, acc| ... }`.
+- `math sum`, `math max`, `math min`, `math avg` on an empty list are errors: `append 0` first (or test `is-empty`).
+- To change a record literal that spans lines, put the whole literal in old_string and the whole new one in
+  new_string; an edit that replaces only some of its lines can drop its opening `{` line.
+- Code that writes data takes its output path as a flag (a default is fine), and you try it with a path in your copy:
+  the project's data directories may be linked into your copy, and a write through a link reaches the real files.
 - `?` and `get -o` turn a MISSING field into null; a value of the wrong type under a cell path (a string where a
   record was expected) is still an error. Guard it by its type (`describe`, or `match`) when the data may vary.
 - Deprecated in this version: `str downcase`/`str upcase` (use `str lowercase`/`str uppercase`).

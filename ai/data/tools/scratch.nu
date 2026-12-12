@@ -1,7 +1,8 @@
 # The working directory as it would be with the session's proposals applied: a scratch copy (in $nu.cache-dir) with
 # every <path>.proposed laid over its file. The real files are untouched; run_nu and cargo_check run there.
 # Not copied: target/ and .git/, files over 64 MB (a project's large data), and what the project's .ai-code-ignore lists
-# (rsync exclude patterns, one per line: data directories, scratch); the code reaches those by absolute path.
+# (rsync exclude patterns, one per line: data directories, scratch); the code reaches those by absolute path, or, listed
+# in the project's .ai-code-link, through a link in the copy.
 
 # The scratch copy of `dir` for `use` (a kind: run, check), brought up to date. Returns {path, proposals}.
 export def proposal-scratch [dir: path, use: string] {
@@ -11,6 +12,17 @@ export def proposal-scratch [dir: path, use: string] {
     let ignore = ($dir | path join .ai-code-ignore)
     let extra = if ($ignore | path exists) { [--exclude-from $ignore] } else { [] }
     ^rsync -a --delete --delete-excluded --max-size=64M --exclude target --exclude .git --exclude '*.proposed' ...$extra $"($dir)/" $"($scratch)/"
+    # the directories the code reads its data from (the project's .ai-code-link, one per line, # for comments), linked into
+    # the copy so the code runs on real data; what is written through a link reaches the real files, so code under test
+    # takes its output paths as flags
+    let link = ($dir | path join .ai-code-link)
+    if ($link | path exists) {
+        for d in (open --raw $link | lines | each {|l| $l | str trim } | where {|l| $l != '' and not ($l | str starts-with '#') } | each {|l| $l | str trim -c '/' }) {
+            let target = ($dir | path join $d)
+            let at = ($scratch | path join $d)
+            if ($target | path exists) and not ($at | path exists) { mkdir ($at | path dirname); ^ln -s $target $at }
+        }
+    }
     let props = (cd $dir; glob '**/*.proposed' --exclude [**/target/** **/.git/**])
     for p in $props {
         let rel = ($p | path relative-to $dir | str replace -r '\.proposed$' '')
