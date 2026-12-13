@@ -36,7 +36,14 @@ export def nu-check [code: string, --near: string] {
                 if $f == '' { [] } else { do $defs_in (open --raw $f) }
             } else { $u.what | str trim -c '[' | str trim -c ']' | split row -r '\s+' | where {|x| $x != '' } | each {|x| $x | str trim -c '"' } }
         } | flatten)
-        $texts | each {|t| do $defs_in $t } | flatten | append $imported | uniq }
+        # a module of a package also sees what the package's mod.nu imported before it (a sibling module's commands
+        # called in a closure resolve that way), so every name mod.nu imports counts as known
+        let package = ($near | path dirname | path join mod.nu)
+        let siblings = (if ($package | path exists) and ($near | path basename) != mod.nu {
+            open --raw $package | parse --regex '(?m)^\s*(?:export\s+)?use\s+\S+\s+(?<what>\[[^\]]*\])' | get what
+                | each {|w| $w | str trim -c '[' | str trim -c ']' | split row -r '\s+' | where {|x| $x != '' } | each {|x| $x | str trim -c '"' } } | flatten
+        } else { [] })
+        $texts | each {|t| do $defs_in $t } | flatten | append $imported | append $siblings | uniq }
     let f = (mktemp --tmpdir-path $dir --suffix .nu .ai-code-check-XXXXXXXX)
     $code | save -f --raw $f
     let r = (do { ^nu --no-config-file --ide-check 50 $f } | complete)
