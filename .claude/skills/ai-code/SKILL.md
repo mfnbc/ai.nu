@@ -153,3 +153,8 @@ report in its order: security, correctness, maintainability, performance.
   parse still passed. Review every regex literal; prefer a class like `[^\p{L}\p{N}]` over listing quote marks.
 - 2026-12-12: when a turn proposes a new module and the mod.nu line that imports it, the parse check of mod.nu reports
   "Module not found" (it checks before the new file exists beside it). Known false alarm; the model wasted turns on it.
+- 2026-12-13: in a Nushell port the model repeatedly misused output shapes (`parse --regex` unnamed groups are
+  capture0..; `get 0?.capture0?` is one string, not every match; `all` on a string) and called search_nu_docs only
+  once or twice in 20 turns. Brief it to search the 0.117 docs RAG before relying on any command's output shape; and
+  check every fact fed back to it against the RAG (ai-rag-search nushell "<query>"), never from memory. The RAG also
+  knows release changes the coach may not (0.106: an unmatched optional group in `parse` is null, not "").
