@@ -284,10 +284,12 @@ export def ai-code [
         # --try code run against the proposals; the results go back as facts, so a quick try is corrected by the tools
         let proposed = ($r.tools | where {|t| $t.function.name | str starts-with 'propose' } | each {|t| try { $t.function.arguments | from json | get path } catch { null } } | compact | uniq)
         if ($proposed | is-not-empty) {
-            let checks = ($proposed | where {|p| $p | str ends-with '.nu' } | each {|p| let f = ($root | path join $"($p).proposed")
-                if ($f | path exists) { $"Parse check of ($p): (nu-check (open --raw $f) --near ($root | path join $p))" } else { null } } | compact)
+            # the scratch copy holds every proposal applied, so a file that uses another proposal's new export parses
+            # against it (checked alone beside the real files, it reported a false "Export not found")
+            let sc = (proposal-scratch $root run)
+            let checks = ($proposed | where {|p| $p | str ends-with '.nu' } | each {|p| let f = ($sc.path | path join $p)
+                if ($f | path exists) { $"Parse check of ($p): (nu-check (open --raw $f) --near $f)" } else { null } } | compact)
             let tried = (if $try == null or not $allow_run { [] } else {
-                let sc = (proposal-scratch $root run)
                 let t = (do { cd $sc.path; ^timeout 120 nu -c $try } | complete)
                 [$"Try \(($try | str substring 0..<120)\): exit ($t.exit_code)
 ($t.stdout | ansi strip | str substring 0..<2500)
