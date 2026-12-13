@@ -134,7 +134,9 @@ export-env {
             let off = ($x.offset? | default 1 | into int | [$in 1] | math max)
             let lim = ($x.limit? | default 400 | into int)
             let all = (open --raw $a | lines)
-            let body = ($all | enumerate | skip ($off - 1) | first $lim | each {|l| $"($l.index + 1)\t($l.item)" } | str join "\n")
+            # a line is cut at 2,000 characters and a read at 40,000: one-line data files (nuon, json) cannot flood the context
+            let body = ($all | enumerate | skip ($off - 1) | first $lim | each {|l| let t = (if ($l.item | str length) > 2000 { ($l.item | str substring 0..<2000) + $"… [line cut: ($l.item | str length) characters]" } else { $l.item }); $"($l.index + 1)\t($t)" } | str join "\n")
+            let body = (if ($body | str length) > 40000 { ($body | str substring 0..<40000) + "\n… [read cut at 40,000 characters: read a smaller range]" } else { $body })
             let more = if ($off - 1 + $lim) < ($all | length) { $"\n… ($all | length) lines in all; continue with offset ($off + $lim)" } else { '' }
             $body + $more
         }
