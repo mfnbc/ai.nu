@@ -289,6 +289,22 @@ export def ai-code [
             let sc = (proposal-scratch $root run)
             let checks = ($proposed | where {|p| $p | str ends-with '.nu' } | each {|p| let f = ($sc.path | path join $p)
                 if ($f | path exists) { $"Parse check of ($p): (nu-check (open --raw $f) --near $f)" } else { null } } | compact)
+            # registration: a command newly exported by a module of a package (a folder with mod.nu) is unreachable until
+            # the package's mod.nu exports it; the model forgot this often enough that the loop says it, every time
+            let exports_of = {|text: string| $text | parse --regex '(?m)^export def\s+(?:--\w+\s+)*["\x27]?(?<n>[^\s"\x27\[]+)' | get n }
+            let checks = ($checks | append ($proposed | where {|p| ($p | str ends-with '.nu') and ($p | path basename) != 'mod.nu' } | each {|p|
+                let f = ($sc.path | path join $p)
+                let pkg = ($f | path dirname | path join mod.nu)
+                if not (($f | path exists) and ($pkg | path exists)) { return null }
+                let before = (let o = ($root | path join $p); if ($o | path exists) { do $exports_of (open --raw $o) } else { [] })
+                let added = (do $exports_of (open --raw $f) | where {|n| $n not-in $before })
+                let base = ($p | path basename)
+                let listed = (open --raw $pkg | parse --regex '(?m)^\s*export use\s+\./(?<m>[\w.-]+)\s+(?<w>\[[^\]]*\]|\*)' | where m == $base
+                    | each {|u| if $u.w == '*' { ['*'] } else { $u.w | str trim -c '[' | str trim -c ']' | split row -r '\s+' | where {|x| $x != '' } } } | flatten)
+                let missing = (if '*' in $listed { [] } else { $added | where {|n| $n not-in $listed } })
+                if ($missing | is-empty) { null } else {
+                    $"Registration of ($p): ($missing | str join ', ') exported by ($base) but not by its package's mod.nu \(($pkg | path relative-to $sc.path)\); add them to an `export use ./($base) [...]` line there, unless they are meant only for sibling modules" }
+            } | compact))
             let tried = (if $try == null or not $allow_run { [] } else {
                 let t = (do { cd $sc.path; ^timeout 120 nu -c $try } | complete)
                 [$"Try \(($try | str substring 0..<120)\): exit ($t.exit_code)
