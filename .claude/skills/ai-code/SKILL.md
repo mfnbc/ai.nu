@@ -158,3 +158,9 @@ report in its order: security, correctness, maintainability, performance.
   once or twice in 20 turns. Brief it to search the 0.117 docs RAG before relying on any command's output shape; and
   check every fact fed back to it against the RAG (ai-rag-search nushell "<query>"), never from memory. The RAG also
   knows release changes the coach may not (0.106: an unmatched optional group in `parse` is null, not "").
+- 2026-12-13 (an eleven-round port): each round's brief worked best FRESH and SHORT, the one fact that fixes the
+  current failure, checked against the 0.117 docs; facts prepended to a growing brief were ignored for three rounds.
+  Tell the model to edit the file itself, never "the .proposed" (it wrote X.proposed.proposed). Regex escaping is its
+  weakest point (a single-quoted '\\$1' writes two backslashes; a literal '\*' search): when names can only hold a few
+  characters, say so and have it escape just those. When the check fails on a fixture of the coach's own (a counted
+  file that changes as it is edited, a filtered input), fix the fixture, not the player.
