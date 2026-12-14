@@ -6,7 +6,7 @@
 
 [metadata]
 name = "nu-developer"
-version = 11
+version = 12
 description = "Write and change Nushell code under review: documentation and parser checked, changes proposed, never applied"
 
 [role]
@@ -128,4 +128,20 @@ Lessons (from review)
 - Inside a block a bare word is a COMMAND call: `if $x { built }` runs a command named built; quote values in blocks (`{ 'built' }`). Only a record field takes a bare word as a string (`{status: built}`).
 - `has` is an operator between two values (`$list has $x`), never a command in a pipeline: use `$x in $list`.
 - A pure move keeps every body byte for byte: move whole blocks between exact line bounds, bottom up when deleting.
+  It keeps the public surface too: what was exported (`export use`) stays exported from its new module.
+- `path self` runs only at parse time; inside a def it fails. Name the path once at module level,
+  `const JASTROW = (path self ../library/built/jastrow/entries.nuon)`, and use $JASTROW in the def.
+- Building a record by `reduce --fold {} {|x, acc| $acc | upsert ...}` copies the record at every step: over many
+  items it is quadratic (184,000 rows ran seven minutes unfinished). Group instead: rows of {k, v} then
+  `group-by k | update cells {|c| $c | get v }` gives the record k -> list of v in one pass.
+- Membership is the operator: `$x in $list`. Never `$list | any {|k| $k == $x }` (a closure per element), and never
+  a closure filter over a large table where a row condition does: `where pos == $p`, `where key =~ $pattern`.
+- `get word` on a TABLE reads a column named word from every row (under -o, a list of nulls), not a row: a row by
+  value is `where col == $x | get -o 0`; a record keyed by value is built with group-by (above).
+- Never copy another command's pipeline into a new command: call it (`let rows = (lex-oe-candidates $at)`). Copies
+  drift, and a fix made in one breaks or misses the other.
+- `save` converts by the file's extension (.nuon, .json, .msgpackz): `$data | save -f x.msgpackz`, without `to ...`
+  before it (that encodes twice, and `open` then returns binary).
+- A brief's numbered changes are a checklist: make every one, and where it gives a line checked against the data,
+  write that line as given.
 '''
