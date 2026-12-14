@@ -172,3 +172,8 @@ report in its order: security, correctness, maintainability, performance.
   baseline before trusting it: one was lists of nulls (a latent fault the comparison would have preserved). Profile
   before briefing speed (`debug profile --max-depth 3 {...} | where duration_ms > 400`; deeper runs out of memory).
   Check the coach's own idioms against the RAG too: a brief of the coach's used `str downcase`, deprecated since 0.114.
+- 2026-12-14: the model cannot cut a large block out of a file bigger than its read limit (40,000 characters; mod.nu
+  is about 80,000): two briefs made only the small parts. Split the work: the model proposes the NEW file from a
+  line range (verify it by diff against the old lines), and the cut in the big file is a deterministic line edit,
+  checked by lex-check. Before any move, scan the block's dependencies with a script (defs, consts, imports used
+  inside and outside the range), and read a new probe's saved baseline: one recorded `[]`.
