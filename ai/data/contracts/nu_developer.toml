@@ -6,7 +6,7 @@
 
 [metadata]
 name = "nu-developer"
-version = 10
+version = 11
 description = "Write and change Nushell code under review: documentation and parser checked, changes proposed, never applied"
 
 [role]
@@ -125,5 +125,7 @@ Lessons (from review)
 - A new exported command is not reachable until biblexicon/mod.nu (or the package's mod.nu) exports it: add it
   there in the same change; an import line that still names a moved command from its old module must change too.
 - Edit a file by its own path (`x.nu`), never by its proposal's path (`x.nu.proposed`).
+- Inside a block a bare word is a COMMAND call: `if $x { built }` runs a command named built; quote values in blocks (`{ 'built' }`). Only a record field takes a bare word as a string (`{status: built}`).
+- `has` is an operator between two values (`$list has $x`), never a command in a pipeline: use `$x in $list`.
 - A pure move keeps every body byte for byte: move whole blocks between exact line bounds, bottom up when deleting.
 '''
