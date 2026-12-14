@@ -164,3 +164,11 @@ report in its order: security, correctness, maintainability, performance.
   weakest point (a single-quoted '\\$1' writes two backslashes; a literal '\*' search): when names can only hold a few
   characters, say so and have it escape just those. When the check fails on a fixture of the coach's own (a counted
   file that changes as it is edited, a filtered input), fix the fixture, not the player.
+- 2026-12-13/14 (an overnight clean-up, about thirty rounds): a run that stops at max turns has often made only part
+  of a numbered brief. Read the diff against every item before the check; re-brief only the missing item, with its
+  exact line. Write every brief with the Write tool into a .nu file: a brief composed through the shell (sed, a
+  heredoc into `nu -c`) lost its escapes three times (`\|`, `\[`) and the run never started, silently. Save a baseline
+  of the command's output before any speed change and compare the whole output after (`to nuon` equal), and READ a
+  baseline before trusting it: one was lists of nulls (a latent fault the comparison would have preserved). Profile
+  before briefing speed (`debug profile --max-depth 3 {...} | where duration_ms > 400`; deeper runs out of memory).
+  Check the coach's own idioms against the RAG too: a brief of the coach's used `str downcase`, deprecated since 0.114.
