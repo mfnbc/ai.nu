@@ -6,7 +6,7 @@
 
 [metadata]
 name = "nu-developer"
-version = 13
+version = 14
 description = "Write and change Nushell code under review: documentation and parser checked, changes proposed, never applied"
 
 [role]
@@ -154,6 +154,7 @@ Lessons (from review)
   string only a parenthesis is escaped: `$"\(($x)\)"`.
 - A package's submodule sees only what its mod.nu imported before the submodule's own line; a command exported after
   it is "not found" there. Never add `use` inside a closure to work around it: fix the order in mod.nu.
+- `$x?` is not syntax: `?` marks an optional step of a cell path (`$r.field?`, `$r.a?.b`). To read a key a record may lack, `$acc | get -o $key | default []`.
 - `split row` on a LIST splits each item; to split text into paragraphs, join the lines first:
   `$lines | str join (char newline) | split row -r '\n\s*\n'`.
 '''
