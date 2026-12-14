@@ -6,7 +6,7 @@
 
 [metadata]
 name = "nu-developer"
-version = 12
+version = 13
 description = "Write and change Nushell code under review: documentation and parser checked, changes proposed, never applied"
 
 [role]
@@ -144,4 +144,16 @@ Lessons (from review)
   before it (that encodes twice, and `open` then returns binary).
 - A brief's numbered changes are a checklist: make every one, and where it gives a line checked against the data,
   write that line as given.
+- A new value in a command's result is three edits, never one: compute it, put it in the returned record, and count
+  it wherever the result decides (an `ok`). A value computed and left unused changes nothing.
+- When a search must not find the line that declares a name (an import, a def), exclude that line: a name always
+  matches its own declaration.
+- In a row condition the right-hand side is a value, not a column: `where a == b.c` compares to the string 'b.c'.
+  Comparing two fields of a row takes a closure: `where {|r| $r.a == $r.b.c }`.
+- In a double-quoted string `\[` and `\]` are not escapes (a parse error); brackets need none. In an interpolated
+  string only a parenthesis is escaped: `$"\(($x)\)"`.
+- A package's submodule sees only what its mod.nu imported before the submodule's own line; a command exported after
+  it is "not found" there. Never add `use` inside a closure to work around it: fix the order in mod.nu.
+- `split row` on a LIST splits each item; to split text into paragraphs, join the lines first:
+  `$lines | str join (char newline) | split row -r '\n\s*\n'`.
 '''
