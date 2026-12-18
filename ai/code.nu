@@ -10,12 +10,13 @@ use config.nu [ai-purpose-session]
 use contract.nu [ai-contract-load ai-contract-list ai-contract-ask ai-contract-decide ai-ask-batch ai-json cmpl-contract]
 use rag.nu [ai-rag-build]
 use data/tools/nushell.nu [nu-check]
+use data/tools/godot.nu [gd-check]
 use data/tools/scratch.nu [proposal-scratch]
 
 const CONTRACTS = (path self data/contracts)
 const DOCS_REPO = 'https://github.com/nushell/nushell.github.io.git'
 # tools that only look things up: a run of turns using nothing else gets a note from the loop
-const LOOKUP_TOOLS = [search_nu_docs nu_help find_files read_file]
+const LOOKUP_TOOLS = [search_nu_docs search_godot_docs nu_help find_files read_file]
 # turns without a proposal after which an Enact session's tools close until it proposes
 const GATE_AFTER = 10
 # a session's size (its request as JSON, in characters; about 3.5 to a token) past which older tool results are trimmed,
@@ -95,6 +96,66 @@ export def ai-rag-nu-plugin [
     print -e $"nu-plugin corpus: ($crates | length) crate files, ($examples | length) example files, ($guides | length) guides, ($standards | length) standards' references \(nu ($v)\)"
     $crates | append $examples | append $guides | append $standards
         | ai-rag-build nu-plugin --purpose $purpose --batch $batch --description $"Nushell ($v) plugins: nu-plugin and nu-protocol source, the example plugins, the plugin guides, the standards' references"
+}
+
+# Build or update the `godot` corpus for GDScript work: the installed engine's own class reference (`godot --doctool`
+# writes it, exact for the version that runs the code: every property, method, signal and constant with its types;
+# this build carries no descriptions, so the guides carry the prose) and the GDScript guides of the Godot documentation (basics, static
+# typing, style guide, warnings, exports). Classes the games here never touch (the editor's, XR, import formats, visual
+# shader nodes) are left out, so the embedding stays cheap; --all keeps them.
+export def ai-rag-godot [
+    --purpose(-u): string = 'embedder'
+    --batch: int = 32
+    --all                  # every class, the editor's included
+    --no-pull              # use the guides' checkout as it is
+] {
+    let v = (^godot --version | str trim)
+    let tmp = ($nu.cache-dir | path join ai-rag godot-doctool)
+    mkdir $tmp
+    do { cd $tmp; ^godot --headless --doctool . } | complete | ignore
+    let skip = '^(Editor|VisualShaderNode|XR|OpenXR|GLTF|FBX|Jolt|Android|WebXR|ResourceImporter|ENet|WebRTC|PacketPeer|Compositor|RenderingDevice|RD[A-Z]|Open[A-Z])'
+    let classes = (glob ($tmp | path join doc classes '*.xml') | where {|f| $all or (($f | path parse | get stem) !~ $skip) }
+        | each {|f| godot-class-doc $f })
+    let repo = ($nu.cache-dir | path join ai-rag godot-docs)
+    if not ($repo | path exists) {
+        mkdir ($repo | path dirname)
+        ^git clone -q --depth 1 --filter=blob:none --sparse https://github.com/godotengine/godot-docs.git $repo
+        do { cd $repo; ^git sparse-checkout set tutorials/scripting/gdscript } | complete | ignore
+    } else if not $no_pull {
+        do { cd $repo; ^git pull -q --ff-only } | complete | ignore
+    }
+    let guides = (glob ($repo | path join tutorials scripting gdscript '*.rst') | each {|f| let rel = ($f | path relative-to $repo)
+        {source: $"godot-docs/($rel)", title: $"gdscript › ($f | path parse | get stem)", text: (open --raw $f)} })
+    print -e $"godot corpus: ($classes | length) classes \(($v)\), ($guides | length) GDScript guides"
+    $classes | append $guides
+        | ai-rag-build godot --purpose $purpose --batch $batch --description $"Godot ($v): the class reference \(godot --doctool\) and the GDScript guides"
+}
+
+# One class of the engine's reference (its doctool XML) as a passage: name, inheritance, description, then properties,
+# methods, signals and constants with their one-line signatures and descriptions. The reference's markup is made plain.
+def godot-class-doc [f: path] {
+    let x = (open --raw $f | from xml)
+    let kids = {|n: record, tag: string| $n.content? | default [] | where {|c| ($c.tag? | default '') == $tag } }
+    let text = {|n: record| $n.content? | default [] | where {|c| ($c.tag? | default '') == '' } | get -o content | default [] | str join '' | str trim }
+    let plain = {|t: string| $t | str replace -ra '\[/?(?:code|b|i|codeblock|gdscript|csharp|codeblocks|br|kbd|center)[^\]]*\]' ''
+        | str replace -ra '\[(?:member|method|signal|constant|enum|param|class|annotation|theme_item|constructor|operator|url)\s+([^\]]+)\]' '$1' | str trim }
+    let name = $x.attributes.name
+    let params = {|m: record| do $kids $m param | each {|p| $"($p.attributes.name): ($p.attributes.type)" } | str join ', ' }
+    let members = (do $kids (do $kids $x members | get -o 0 | default {content: []}) member
+        | each {|m| $"- ($m.attributes.name): ($m.attributes.type)(if ($m.attributes.default? | default '') != '' { $' = ($m.attributes.default)' }) — (do $plain (do $text $m) | str replace -ra '\s+' ' ')" })
+    let methods = (do $kids (do $kids $x methods | get -o 0 | default {content: []}) method
+        | each {|m| let ret = (do $kids $m return | get -o 0.attributes.type | default 'void')
+            let d = (do $kids $m description | get -o 0 | default {content: []} | do $text $in | do $plain $in | str replace -ra '\s+' ' ')
+            $"- ($ret) ($m.attributes.name)\((do $params $m)\) — ($d)" })
+    let signals = (do $kids (do $kids $x signals | get -o 0 | default {content: []}) signal
+        | each {|m| $"- ($m.attributes.name)\((do $params $m)\) — (do $kids $m description | get -o 0 | default {content: []} | do $text $in | do $plain $in | str replace -ra '\s+' ' ')" })
+    let consts = (do $kids (do $kids $x constants | get -o 0 | default {content: []}) constant
+        | each {|m| $"- ($m.attributes.name) = ($m.attributes.value)" })
+    let sec = {|h: string, rows: list| if ($rows | is-empty) { '' } else { $"\n## ($h)\n($rows | each {|l| $l | str replace -r ' — $' '' } | str join (char newline))\n" } }
+    let desc = (do $kids $x description | get -o 0 | default {content: []} | do $text $in | do $plain $in)
+    let brief = (do $kids $x brief_description | get -o 0 | default {content: []} | do $text $in | do $plain $in)
+    {source: $"class:($name)", title: $name,
+     text: $"# ($name)\nInherits: ($x.attributes.inherits? | default 'nothing')\n\n($brief)\n\n($desc)\n(do $sec 'Properties' $members)(do $sec 'Methods' $methods)(do $sec 'Signals' $signals)(do $sec 'Constants' $consts)"}
 }
 
 # The reference files of a contract's standards, as corpus sources under each repository's name.
@@ -220,7 +281,7 @@ export def ai-code [
         # an Enact session that goes too long without proposing is gated: the tools close but for proposing (and, before
         # the last two turns, reading and parse-checking) until it proposes. The server does not enforce the offered
         # list, so a call to a closed tool is refused below.
-        let open = if not $enact { $tools } else if $step_turn >= $max - 1 { $tools | where {|t| $t | str starts-with 'propose' } } else if $gate > 0 and $unproposed >= $gate { $tools | where {|t| ($t | str starts-with 'propose') or $t in [read_file check_nu_syntax] } } else { $tools }
+        let open = if not $enact { $tools } else if $step_turn >= $max - 1 { $tools | where {|t| $t | str starts-with 'propose' } } else if $gate > 0 and $unproposed >= $gate { $tools | where {|t| ($t | str starts-with 'propose') or $t in [read_file check_nu_syntax check_gd_syntax] } } else { $tools }
         $req = ($req | upsert tools ($fns | where {|f| $f.function.name in $open }))
         # a session past its context budget keeps the last tool results whole and the older ones to their first lines (a
         # file read whole fills a context; the model reads it again if it needs it)
@@ -289,6 +350,8 @@ export def ai-code [
             let sc = (proposal-scratch $root run)
             let checks = ($proposed | where {|p| $p | str ends-with '.nu' } | each {|p| let f = ($sc.path | path join $p)
                 if ($f | path exists) { $"Parse check of ($p): (nu-check (open --raw $f) --near $f)" } else { null } } | compact)
+            # a GDScript file is compiled by the engine and linted, whole, in the same scratch copy
+            let checks = ($checks | append ($proposed | where {|p| $p | str ends-with '.gd' } | each {|p| $"Check of ($p):\n(gd-check $p --root $root)" }))
             # registration: a command newly exported by a module of a package (a folder with mod.nu) is unreachable until
             # the package's mod.nu exports it; the model forgot this often enough that the loop says it, every time
             let exports_of = {|text: string| $text | parse --regex '(?m)^export def\s+(?:--\w+\s+)*["\x27]?(?<n>[^\s"\x27\[]+)' | get n }

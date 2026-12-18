@@ -166,3 +166,9 @@ handler call. Worth reporting upstream or opening a PR against fj0r/ai.nu.
 - ai-code's automatic checks (2026-12-12): after a turn that proposes, each proposed .nu file is parse-checked and
   `--try <code>` runs against the proposals in the scratch copy; the results go back to the model. With `--no-think`
   and a terse task this is the quick mode: try, check, correct.
+- Godot coder (2026-12-18): `ai/data/tools/godot.nu` adds search_godot_docs, check_gd_syntax (the engine's `--check-only`
+  on the scratch copy, then gdlint from `$nu.cache-dir/ai-code/gdtoolkit`) and run_godot (a test scene headless, frame
+  rate pinned); `ai-rag-godot` (ai/code.nu) builds the `godot` corpus from `godot --doctool` (the installed engine's
+  signatures; this Arch build has no descriptions) and the GDScript guides of godot-docs; ai-code parse-checks every
+  proposed .gd file after a turn that proposes. The contract itself is the project's: godot-remake/contracts/godot_developer.toml
+  in Space-Vikings-Resurrected, used with `--contracts contracts -c godot-developer`.
