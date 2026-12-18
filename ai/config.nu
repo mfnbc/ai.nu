@@ -192,9 +192,10 @@ export def ai-switch-model [
 
 # The purposes: what each model is for, with its provider and model (the provider's address is not shown).
 export def ai-purpose [] {
-    sqlx 'select u.name, u.provider, u.model, u.temperature, u.max_tokens, u.description,
+    sqlx 'select u.name, u.provider, p.fallback, u.model, u.temperature, u.max_tokens, u.description,
         m.has_thinking, m.can_disable, m.reasoning_effort
-        from purpose as u left join model as m on m.name = u.model order by u.name'
+        from purpose as u left join model as m on m.name = u.model
+        left join provider as p on p.name = u.provider order by u.name'
 }
 
 export def ai-config-upsert-purpose [

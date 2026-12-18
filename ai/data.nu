@@ -89,7 +89,8 @@ export def --env init [] {
                 org_id TEXT DEFAULT '',
                 project_id TEXT DEFAULT '',
                 adapter TEXT DEFAULT 'openai',
-                active BOOLEAN DEFAULT 0
+                active BOOLEAN DEFAULT 0,
+                fallback TEXT DEFAULT ''
             );"
             "CREATE INDEX idx_provider ON provider (name);"
             "CREATE INDEX idx_active ON provider (active);"
@@ -179,6 +180,10 @@ const PURPOSE_TABLE = "CREATE TABLE IF NOT EXISTS purpose (
 
 export def ensure-schema [] {
     sqlx $PURPOSE_TABLE | ignore
+    let cols = (sqlx "select name from pragma_table_info('provider')" | get name)
+    if 'fallback' not-in $cols {
+        sqlx "alter table provider add column fallback TEXT DEFAULT ''" | ignore
+    }
 }
 
 export def upsert-purpose [--delete --action: closure] {
@@ -204,6 +209,22 @@ export def make-session [] {
     | get id
 }
 
+# Probe whether a provider answers; returns true if it does.
+def provider-answers [baseurl: string, api_key: string]: [nothing -> bool] {
+    let url = ($baseurl | str replace --regex '/+$' '') + '/models'
+    let headers = if ($api_key | is-empty) or $api_key == 'none' {
+        {}
+    } else {
+        {Authorization: $"Bearer ($api_key)"}
+    }
+    try {
+        http get -m 3sec --headers $headers $url | ignore
+        true
+    } catch {
+        false
+    }
+}
+
 export def session [-p:string -m:string -u:string] {
     mut o = sqlx $"select * from provider as p join sessions as s
         on p.name = s.provider where s.id = ($env.AI_SESSION);" | first
@@ -222,6 +243,14 @@ export def session [-p:string -m:string -u:string] {
     if ($p | is-not-empty) {
         let p = sqlx $"select * from provider where name = (Q $p)" | first
         $o = $o | merge $p
+    }
+    # the provider's fallback, when it does not answer (one step, never a chain)
+    if ($o.fallback? | default '' | is-not-empty) and not (provider-answers $o.baseurl ($o.api_key? | default '')) {
+        let fb = sqlx $"select * from provider where name = (Q $o.fallback)" | get -o 0
+        if ($fb | is-not-empty) {
+            print -e $"($o.name) did not answer; using its fallback ($fb.name)"
+            $o = $o | merge ($fb | reject fallback) | upsert fallback ''
+        }
     }
     if ($m | is-not-empty) { $o.model = $m }
     let i = sqlx $"select * from model where name = (Q $o.model)"
