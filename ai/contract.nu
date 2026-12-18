@@ -158,7 +158,8 @@ def ask-once [s: record, max_tokens: int, a: record] {
 }
 
 # Ask a batch of questions, each in a fresh one-shot exchange: a list of {system, user, tag?, schema?} in (schema: a
-# JSON schema the answer is constrained to), a list of {content, reason, error} out, in order.
+# JSON schema the answer is constrained to), a list of {content, reason, error, model} out, in order.
+# model: the one the session asked, after any fallback.
 export def ai-ask-batch [
     --purpose(-u): string@cmpl-purpose
     --url: string
@@ -173,7 +174,7 @@ export def ai-ask-batch [
         mut r = ask-once $s $max_tokens $a
         mut n = 1
         while $r.error != '' and $n < 3 { sleep (2sec * $n); $r = ask-once $s $max_tokens $a; $n += 1 }
-        $r
+        $r | upsert model $s.model
     }
 }
 

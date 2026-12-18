@@ -245,14 +245,17 @@ export def session [-p:string -m:string -u:string] {
         $o = $o | merge $p
     }
     # the provider's fallback, when it does not answer (one step, never a chain)
+    mut fb_model: string = ''
     if ($o.fallback? | default '' | is-not-empty) and not (provider-answers $o.baseurl ($o.api_key? | default '')) {
         let fb = sqlx $"select * from provider where name = (Q $o.fallback)" | get -o 0
         if ($fb | is-not-empty) {
-            print -e $"($o.name) did not answer; using its fallback ($fb.name)"
+            $fb_model = ($fb.model_default? | default '')
+            print -e $"($o.name) did not answer; using its fallback ($fb.name) \(($fb_model)\)"
             $o = $o | merge ($fb | reject fallback) | upsert fallback ''
         }
     }
     if ($m | is-not-empty) { $o.model = $m }
+    if ($fb_model | is-not-empty) { $o.model = $fb_model }
     let i = sqlx $"select * from model where name = (Q $o.model)"
     if ($i | is-empty) {
         $o
