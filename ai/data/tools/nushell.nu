@@ -159,7 +159,9 @@ export-env {
             }, required: [path old_string new_string rationale]}
         }
         handler: {|x, ctx|
-            let a = (ok-path $x.path)
+            # a path naming the proposal itself means the file it proposes for (else the edit lands in x.proposed.proposed,
+            # which neither the scratch copy nor the parse check reads, and the model chases a stale error)
+            let a = (ok-path ($x.path | str replace -r '(\.proposed)+$' ''))
             let prop = $"($a).proposed"
             let base = if ($prop | path exists) { $prop } else if ($a | path exists) { $a } else { return $"No file ($x.path); use propose_write for a new file." }
             let src = (open --raw $base)
@@ -180,7 +182,7 @@ export-env {
             }, required: [path content rationale]}
         }
         handler: {|x, ctx|
-            let a = (ok-path $x.path)
+            let a = (ok-path ($x.path | str replace -r '(\.proposed)+$' ''))
             if ($a | path exists) { return $"($x.path) exists; use propose_edit." }
             mkdir ($a | path dirname)
             $x.content | save -f --raw $"($a).proposed"

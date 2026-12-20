@@ -343,7 +343,7 @@ export def ai-code [
         }
         # after a turn that proposed, the loop checks for the model: each proposed .nu file parse-checked whole, and the
         # --try code run against the proposals; the results go back as facts, so a quick try is corrected by the tools
-        let proposed = ($r.tools | where {|t| $t.function.name | str starts-with 'propose' } | each {|t| try { $t.function.arguments | from json | get path } catch { null } } | compact | uniq)
+        let proposed = ($r.tools | where {|t| $t.function.name | str starts-with 'propose' } | each {|t| try { $t.function.arguments | from json | get path | str replace -r '(\.proposed)+$' '' } catch { null } } | compact | uniq)
         if ($proposed | is-not-empty) {
             # the scratch copy holds every proposal applied, so a file that uses another proposal's new export parses
             # against it (checked alone beside the real files, it reported a false "Export not found")
