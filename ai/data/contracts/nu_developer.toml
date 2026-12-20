@@ -6,7 +6,7 @@
 
 [metadata]
 name = "nu-developer"
-version = 14
+version = 15
 description = "Write and change Nushell code under review: documentation and parser checked, changes proposed, never applied"
 
 [role]
@@ -155,6 +155,16 @@ Lessons (from review)
 - A package's submodule sees only what its mod.nu imported before the submodule's own line; a command exported after
   it is "not found" there. Never add `use` inside a closure to work around it: fix the order in mod.nu.
 - `$x?` is not syntax: `?` marks an optional step of a cell path (`$r.field?`, `$r.a?.b`). To read a key a record may lack, `$acc | get -o $key | default []`.
+- A pipeline inside a list literal needs parentheses: `[($xs | get $i)]`. `[$xs | get $i]` is not a one-item list.
+- A range counts DOWN when its end is below its start: `0..($n - 1)` and `1..$n` give two items when n is 0. Count
+  with `0..<$n` (empty when n is 0); guard a 1-based loop with `if $n == 0`.
+- `upsert $k` with an int key on a RECORD treats it as a row index ("not a list"): key records by text,
+  `upsert ($k | into string) $v`, and read with `get -o ($k | into string)`.
+- There is no `str pad-left`: pad with `fill -a r -c '0' -w 4`.
+- Never wrap a query or call in `try { } catch { [] }` to make it quiet: an empty result then hides the error (a wrong
+  column type returned nothing and nobody saw why). Let it fail, or catch and name the error.
+- Try what you propose: call your command with run_nu on real data before answering, and fix what it reports. A parse
+  check passes code that fails when it runs (type mismatches, empty lists, ranges).
 - `split row` on a LIST splits each item; to split text into paragraphs, join the lines first:
   `$lines | str join (char newline) | split row -r '\n\s*\n'`.
 '''

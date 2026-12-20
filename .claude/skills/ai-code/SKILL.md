@@ -177,3 +177,22 @@ report in its order: security, correctness, maintainability, performance.
   line range (verify it by diff against the old lines), and the cut in the big file is a deterministic line edit,
   checked by lex-check. Before any move, scan the block's dependencies with a script (defs, consts, imports used
   inside and outside the range), and read a new probe's saved baseline: one recorded `[]`.
+- 2026-12-19 (biblexicon, O11 open ties): `cargo_check` passed twice on proposals that did not build (E0606, then
+  E0614 in a `record!` row over `&&usize`). Its scratch copy may not hold the latest proposal, or a proposal edited
+  in place (`*.proposed.proposed`). Never trust its "builds" alone: apply, then run `cargo build --release` yourself,
+  and send the compiler's exact lines back (a brief naming the deref per variable fixed it in 4 turns).
+- 2026-12-19: Qwen summed f64 over a HashMap's iteration order (a nondeterministic mean in a report). Brief it:
+  sums over hash maps are integer sums; divide once at the end.
+- check_nu_syntax passes `[$rows | where … | first]`: inside brackets Nushell builds a list of bare words, not a pipeline. Wrap it: `[($rows | where … | first)]`. Run the command; parse-only checks miss it.
+- Asked to handle "several" where the code handles "one", Qwen copies the whole downstream block into a second branch. Brief the generalisation instead (one path over a list), with the exact lines that change.
+- On files with very long lines, Qwen's edits fail to match and it runs out of turns. Give each edit a short unique anchor string, one propose_edit per step.
+- My own brief errors cost a round as well: before asking for a `sort` "for determinism", check whether the existing order is a ranking (it often is).
+- 2026-12-20: for Nushell work use the nu-developer contract, never nu-plugin-developer: the Nushell lessons live
+  only in nu-developer, and a whole day's repeat mistakes (`mut x = null`, list literals, ranges) were already
+  lessons Qwen never saw. Pass `--allow-run`: run_nu runs in a scratch copy with proposals applied, so Qwen sees
+  run-time errors itself instead of a round trip through the reviewer. A project whose data file is too big for the
+  copy (biblexicon's lexicon.db, 3.5 GB): put a symlink in the run scratch to a chmod 444 snapshot; it survives the
+  copy's refresh, and writes fail with "readonly database".
+- A brief that specifies the structure (ordered pieces, one loop, exact shapes) worked first time where a brief
+  that described the goal produced 250 lines of copied bookkeeping. When a draft's logic is wrong, revert and
+  re-brief the structure; don't patch it.
