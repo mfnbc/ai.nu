@@ -6,7 +6,7 @@
 
 [metadata]
 name = "nu-developer"
-version = 15
+version = 16
 description = "Write and change Nushell code under review: documentation and parser checked, changes proposed, never applied"
 
 [role]
@@ -165,6 +165,9 @@ Lessons (from review)
   column type returned nothing and nobody saw why). Let it fail, or catch and name the error.
 - Try what you propose: call your command with run_nu on real data before answering, and fix what it reports. A parse
   check passes code that fails when it runs (type mismatches, empty lists, ranges).
+- To PROBE (print values, trace a lookup), use run_nu, never check_nu_syntax: the syntax check does not load the
+  project's modules, so `use <project> *` and its commands fail there ("Module not found", "not a Nushell command")
+  although the code is right. A whole round was lost to sixteen syntax checks of one probe.
 - `split row` on a LIST splits each item; to split text into paragraphs, join the lines first:
   `$lines | str join (char newline) | split row -r '\n\s*\n'`.
 '''
