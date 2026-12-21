@@ -231,6 +231,7 @@ export def ai-code [
     --try: string                # Nushell run in the scratch copy (the proposals applied) after every turn that proposes;
                                  # its output goes back to the model with the parse checks (needs --allow-run)
     --resume: path               # a saved session (its log) to continue
+    --no-agents-md               # do not include the project's AGENTS.md in the system prompt
     --quiet(-q)
 ] {
     let root = ($dir | default (pwd) | path expand)
@@ -250,7 +251,19 @@ export def ai-code [
     let shown = ($files | each {|f| let p = ($root | path join $f)
         if ($p | path exists) { $"### ($f)\n```\n(open --raw $p)\n```" } else { $"### ($f) \(does not exist yet\)" } } | str join "\n\n")
     let standards = ($c.standards? | default [] | each {|st| standard-text $st })
-    let system = ([$c.prompt.system] | append ($standards | get text) | str join "\n\n")
+    # AGENTS.md: the project's own conventions, read once per session and added after the contract's prompt and standards
+    let agents_md_path = ($root | path join 'AGENTS.md')
+    let agents_md_included = (not $no_agents_md) and ($agents_md_path | path exists)
+    let agents_md_text = if $agents_md_included {
+        let raw = (open --raw $agents_md_path | into string)
+        let cap = 12000
+        if ($raw | str length) > $cap {
+            $"# This project \(AGENTS.md\)\n\n($raw | str substring 0..<$cap)\n\n[... AGENTS.md was cut at ($cap) characters]"
+        } else {
+            $"# This project \(AGENTS.md\)\n\n($raw)"
+        }
+    } else { null }
+    let system = ([$c.prompt.system] | append ($standards | get text) | append (if $agents_md_text != null { [$agents_md_text] } else { [] }) | str join "\n\n")
     let n = ($steps | length)
     let first = if $n == 0 { $"Task: ($task)" } else {
         $"Goal: ($task)\n\nThis is built a step at a time. Do only the current step: propose it, try it, and when it works answer briefly with what works and what you learned. The next step follows your answer.\n\nStep 1 of ($n): ($steps | first)" }
@@ -383,14 +396,14 @@ export def ai-code [
             }
         }
         $unproposed = if ($r.tools | any {|t| $t.function.name | str starts-with 'propose' }) { 0 } else { $unproposed + 1 }
-        {task: $task, steps: $steps, dir: $root, contract: $"($c.metadata.name) v($c.metadata.version)", standards: ($standards | get source), model: $s.model, req: $req, tools: $used} | to nuon | save -f $log
+        {task: $task, steps: $steps, dir: $root, contract: $"($c.metadata.name) v($c.metadata.version)", standards: ($standards | get source), model: $s.model, agents_md: $agents_md_included, req: $req, tools: $used} | to nuon | save -f $log
     }
     if $answer == '' {
         let where = if $n > 0 { $" in step ($step + 1) of ($n)" } else { '' }
         $answer = $"\(stopped($where) after ($max) turns without a final answer\)"
     }
     let req_final = ($req | ai-req $s -r assistant $answer)
-    {task: $task, steps: $steps, dir: $root, contract: $"($c.metadata.name) v($c.metadata.version)", standards: ($standards | get source), model: $s.model, req: $req_final, tools: $used} | to nuon | save -f $log
+    {task: $task, steps: $steps, dir: $root, contract: $"($c.metadata.name) v($c.metadata.version)", standards: ($standards | get source), model: $s.model, agents_md: $agents_md_included, req: $req_final, tools: $used} | to nuon | save -f $log
     # the session's own proposals (its propose_* calls that were recorded)
     let proposals = ($used | where {|u| ($u.tool | str starts-with 'propose') and ($u.result | str starts-with 'Proposal recorded') }
         | get args.path | uniq | each {|p| {path: $p, proposed: $"($p).proposed", new: (not ($root | path join $p | path exists))} })
