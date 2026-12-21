@@ -32,7 +32,7 @@ export def nu-check [code: string, --near: string] {
         let imported = ($uses | each {|u|
             if $u.what == '*' {
                 let f = ($near | path dirname | path join ($u.m | str trim -c '"' | str trim -c "'"))
-                let f = (if ($f | path exists) { $f } else if ($"($f).nu" | path exists) { $"($f).nu" } else if ($f | path join mod.nu | path exists) { $f | path join mod.nu } else { '' })
+                let f = (if ($f | path type) == file { $f } else if ($"($f).nu" | path exists) { $"($f).nu" } else if ($f | path join mod.nu | path exists) { $f | path join mod.nu } else { '' })
                 if $f == '' { [] } else { do $defs_in (open --raw $f) }
             } else { $u.what | str trim -c '[' | str trim -c ']' | split row -r '\s+' | where {|x| $x != '' } | each {|x| $x | str trim -c '"' } }
         } | flatten)
