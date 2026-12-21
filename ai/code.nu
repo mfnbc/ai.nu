@@ -338,6 +338,9 @@ export def ai-code [
                 (if $t.index == $last and $enact and $gate > 0 and $unproposed + 1 == $gate - 2 { $"($unproposed + 1) turns without a proposal; in two more, the tools close until you propose. Propose a complete first version and refine it by proposing again \(each proposal builds on the last\)." })
                 (if $t.index == $last and $enact and $step_turn == $max - 2 { "Two turns are left, and from the next one only the propose tools remain. Propose what you have, and say what is unsure." })
             ] | compact)
+            # an empty tool message is dropped by some servers (llama.cpp), leaving the assistant's tool calls unanswered:
+            # the request then fails with "Cannot continue an assistant message that contains tool calls"
+            let result = if ($result | str trim | is-empty) { "(the tool returned nothing)" } else { $result }
             let out = if ($notes | is-empty) { $result } else { $"($result)\n\n[Note from the loop: ($notes | str join ' ')]" }
             $req = ($req | ai-req $s -r tool $out --tool-call-id $t.item.id)
         }
