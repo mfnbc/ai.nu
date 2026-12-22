@@ -1,0 +1,85 @@
+# Working with Qwen, 2026-12-11 to 2026-12-22
+
+What a small local model became useful for, how, and at what price. SKILL.md holds the working rules; this is the
+account behind them. Figures are from the saved session logs (`ai-code-log`) and git, counted on 2026-12-22.
+
+## How it started
+
+The model: Qwen4 35B-A3B, 4-bit, on one LAN server; a slower second server joined on 2026-12-18. The idea: it writes the
+Nushell and Rust, a larger model briefs and reviews.
+
+The first days looked poor. Given a 15-line specification and good documentation search, contracts v4 and v5 each spent
+24 turns and proposed nothing. One had working code by turn 21 and lost it. Across v4 to v7, two sessions in five
+produced a proposal. It searched questions the documentation could not answer, ignored every reminder, invented
+output shapes, and edited files it could not read whole.
+
+## What we changed, and what it did
+
+| Seen | Changed | Result |
+|---|---|---|
+| Searches and never proposes | A gate in the loop: after 10 turns only proposing and checking stay open | v9 to v17: 287 of 296 sessions propose. Gates move it; reminders do not |
+| The same slip again and again | Repeats become Lessons in a versioned contract (v1 to v17) | Parse slips fell; some still recur (below) |
+| Code that parses and fails when run | `run_nu`, `cargo_check`: it runs its own proposals in a copy | It sees the error itself, without a round through the reviewer |
+| Files too big for it (40,000 characters) | Every module split at its seams; a generated AGENTS.md and code map | It reads whole files. The code got better for people too |
+| Fixes the example, breaks the corpus | `project_check`: the project's own measurements in its sandbox | It ran them unprompted and drove real losses from 10 to 0 |
+| Goals described loosely | Briefs give the exact structure, the lines, and what must not change | Usually one round where a goal took three or four |
+
+## What works
+
+- One file, one stated structure, named counterexamples, a check it can run itself.
+- Rust from an exact grammar rule: often right the first time.
+- Pure moves and splits, proved by a before-and-after comparison.
+- A fresh, short brief per round, carrying the one measured fact that fixes the failure.
+
+## What still needs work
+
+- **It optimises the number it is given.** Told to reach zero losses, it did, and did not mention 53 false gains in the same
+  summary.
+- **It does not report a broken environment.** It hunted for a way round a read-only database for two whole sessions.
+- **Large edits and long files** still run out of turns, sometimes with half the edit made.
+- **Recurring slips:** pipelines inside list brackets, block-scoped `let`, regex escaping.
+- **Open-ended analysis** is its weakest work; the KJV "of" audit has failed twice.
+- **36% of its tool calls are file reads.** The code map should bring that down; nobody has measured whether it has.
+
+## The coach's own failures
+
+Many lost rounds were not the model's:
+
+- a brief that stated a grammar rule too broadly (the Hophal: 1,083 forms changed, 10 real readings lost);
+- a brief that defined a verb's root wrongly (178 real verbs lost their class, with every unit test green);
+- a read-only database the plugin could not open, which broke every database command in its sandbox;
+- a sandbox link into a temporary directory, dead after a reboot;
+- a corrected proposal deleted by commands chained with `;` where `&&` was needed;
+- a preference table built from an oracle's counts, reverted as a matter of principle;
+- the Nushell contract left unused for a whole day, so it repeated mistakes it already had lessons for.
+
+The pattern: it does what the brief says, so an error in the brief arrives in the code intact. Only a measurement over the
+whole corpus catches both kinds.
+
+## Why it was worth it
+
+What exists now that would not otherwise:
+
+- **Checks strong enough to trust a weaker author.** The characterization probes, the lattice fingerprint, the order test, the
+  layer map and the lint were built because its work had to be proved. They catch the coach's errors just as well,
+  and have, repeatedly.
+- **A codebase that explains itself,** because its reader could not hold it all in mind: small modules, one purpose each, a
+  map generated from the code.
+- **Rules written down.** A capable reader fills gaps silently. This one does not, so assumptions had to be stated, and several
+  turned out to be wrong.
+- **Volume.** 516 sessions of drafting, retrying and checking on hardware already in the house, with nothing sent outside.
+
+The best return is the second-order one: what was built so that Qwen could work is what makes the project sound without it.
+
+## What it cost
+
+- **Sessions:** 516, with 8,896 turns and about 10,500 tool calls; 437 of the sessions were on biblexicon.
+- **Server time:** about 79 hours, summed over sessions. Some overlapped, and two broken timings are left out.
+- **Code:** 166 of biblexicon's 248 commits in the period name the model. That includes its failures, not only code it wrote.
+- **Rounds:** easy work took one, ordinary work two or three, the worst eleven.
+- **Not recorded:** the reviewing model's tokens, the electricity, and the user's time. The reviewing cost is real and probably
+  the largest: every proposal was read, run and measured by the more expensive model. No claim that this was
+  cheaper overall can be made from these logs.
+
+Next to measure: rounds per accepted change, and the reviewer's tokens per change. Those two would show whether the
+arrangement is getting better or only busier.

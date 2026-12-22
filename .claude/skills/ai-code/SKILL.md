@@ -91,6 +91,8 @@ report in its order: security, correctness, maintainability, performance.
 
 ## Lessons
 
+The account behind these, with what it cost: [RETROSPECTIVE.md](RETROSPECTIVE.md).
+
 - 2026-12-11, first trial (`ai-rag-drop` in ai.nu's rag.nu):
   - Correct and in the file's style in 6 turns, about a minute: read, nu_help, three parse checks, one proposal.
   - It escaped its own interpolation correctly, following the Lessons rule.
