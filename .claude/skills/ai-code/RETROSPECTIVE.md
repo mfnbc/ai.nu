@@ -17,11 +17,11 @@ output shapes, and edited files it could not read whole.
 
 | Seen | Changed | Result |
 |---|---|---|
-| Searches and never proposes | A gate in the loop: after 10 turns only proposing and checking stay open | v9 to v17: 287 of 296 sessions propose. Gates move it; reminders do not |
+| Searches and never proposes | A gate in the loop: after 10 turns only proposing and checking stay open | With the changes below, v9 to v17: 287 of 296 sessions propose. A gate moves it; reminders did not |
 | The same slip again and again | Repeats become Lessons in a versioned contract (v1 to v17) | Parse slips fell; some still recur (below) |
 | Code that parses and fails when run | `run_nu`, `cargo_check`: it runs its own proposals in a copy | It sees the error itself, without a round through the reviewer |
 | Files too big for it (40,000 characters) | Every module split at its seams; a generated AGENTS.md and code map | It reads whole files. The code got better for people too |
-| Fixes the example, breaks the corpus | `project_check`: the project's own measurements in its sandbox | It ran them unprompted and drove real losses from 10 to 0 |
+| Fixes the example, breaks the corpus | `project_check`: the project's own measurements in its sandbox | Told to run them, it drove real losses from 10 to 0 by itself |
 | Goals described loosely | Briefs give the exact structure, the lines, and what must not change | Usually one round where a goal took three or four |
 
 ## What works
@@ -67,7 +67,7 @@ What exists now that would not otherwise:
   map generated from the code.
 - **Rules written down.** A capable reader fills gaps silently. This one does not, so assumptions had to be stated, and several
   turned out to be wrong.
-- **Volume.** 516 sessions of drafting, retrying and checking on hardware already in the house, with nothing sent outside.
+- **Volume.** 516 sessions of drafting, retrying and checking on hardware already in the house.
 
 The best return is the second-order one: what was built so that Qwen could work is what makes the project sound without it.
 
