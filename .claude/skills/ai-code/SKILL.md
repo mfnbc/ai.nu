@@ -42,6 +42,9 @@ nu -c 'use ~/prj/ai.nu/ai *; ai-code "<task>" -d <project> -f [<files to show up
 - `--allow-run` lets it run its proposals (`run_nu`, in a scratch copy of the project with the proposals applied). The
   project's files are safe; what the code reaches by absolute path ($nu.data-dir, a database elsewhere) is not, so
   allow it when nothing the task touches writes outside the project.
+- A question, not a change ("why does…", a census, a review): `--analysis`. It closes the propose tools and the gate
+  that asks for proposals, and the answer is the result. Writing "analysis only, propose no file" in the task is not
+  enough: the gate still closed `run_nu` until it proposed something (2026-12-22).
 - A long task goes in a background Bash call. Its log is in `$nu.data-dir/ai-code/`.
 
 ### Quick mode: try, check, correct (2026-12-12)
@@ -69,6 +72,10 @@ and security, then the file's own style, then nushell-style (nushell-prophet/nus
 report in its order: security, correctness, maintainability, performance.
 
 
+0. Read the returned record before the diff. `finished: false`: the turns ran out, and the answer is the closing account
+   asked for with every tool closed; what it lists as unfinished is the next brief. `recurring_errors`: an error line met
+   three times or more. Look there first for a broken sandbox (a read-only database, a search server that is down): the
+   model works around those without saying so while it still has tools.
 1. Diff each proposal: `ai-code-proposals -d <project>` (each `.proposed` against its file), or `diff -u f f.proposed`.
 2. Check it as I would my own code: run it on real data, run the project's tests.
 3. Then either:
