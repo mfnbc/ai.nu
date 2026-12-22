@@ -23,7 +23,7 @@ export def ai-code [task: string, --dir(-d): path, --files(-f): list<string> = [
     let args = (if $title has split { {tool: board_split, args: {parts: [{title: a, body: b, size: S} {title: c, body: d, size: S}]}}
         } else if $title has propose { {tool: board_hand_in, args: {done: wrote, measured: '3 of 3', unfinished: nothing}} } else { null })
     let used = (if $args == null { [] } else { [($args | insert result (do ($env.AI_TOOLS | get $args.tool | get handler) $args.args {}))] })
-    {task: $task, files: $files, start_from: $start_from, tools: $used} | to nuon | save -f $log
+    {task: $task, files: $files, start_from: $start_from, contract: $contract, tools: $used} | to nuon | save -f $log
     {answer: (if $title has short { "(stopped after 3 turns; ...) half is done" } else { "the answer" }), finished: ($title not-has short),
      proposals: ($proposals | each {|p| {path: $p, proposed: $"($p).proposed", new: false} }), turns: 3, tools: '',
      recurring_errors: (if $title has short { [{error: 'readonly database', count: 4}] } else { [] }), log: $log}
@@ -72,6 +72,15 @@ def main [] {
     let second = (open $r.1.log)
     assert equal ($second | select files start_from) {files: [a.nu.proposed], start_from: [a.nu]}
     assert ($second.task has 'returned: ')
+
+    print 'a card names its contract: it stands in for --contract'
+    let d = (do $project)
+    do $run $d "ai-board-add 'propose with contract' b --files [a.nu] --contract nu-plugin-developer; ai-board-add 'propose plain' b --files [b.nu]"
+    let r = (do $run $d "ai-work -n 2 --quiet --contract rust-developer")
+    assert equal ($r | get outcome) [review review]
+    assert equal (open $r.0.log | get contract) 'nu-plugin-developer'
+    assert equal (open $r.1.log | get contract) 'rust-developer'
+    said 'contracts given' ($r | each {|row| open $row.log | get contract })
 
     print 'split, analysis, a broken server'
     let d = (do $project)

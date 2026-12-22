@@ -74,7 +74,8 @@ ai-embed
 Task board (a project's `board/`, one Markdown card per task) worked on by a local model, reviewed by you
 ```nushell
 ai-board-add 'title' 'what to do' --files [a.nu] --check 'use a.nu *; if (f) != 1 { exit 1 }'
-ai-work --allow-run          # take the next card and run ai-code on it
+ai-board-add 'rust card' 'what to do' --contract nu-plugin-developer   # a card may name its own contract
+ai-work --allow-run          # take the next card and run ai-code on it; a card's contract stands in for --contract
 ai-board-show
 ai-board-card T001
 ai-board-accept T001         # or: ai-board-return T001 'why'

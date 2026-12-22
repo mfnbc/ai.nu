@@ -86,13 +86,14 @@ def run-check [root: path, check: string, proposals: list<string>, limit: durati
 }
 
 # Work on the board's cards with the local model: take the next card (--choose: the model picks), run ai-code on it, and
-# put the result on the card, with its check run. A session that finished goes to review; one whose turns ran out goes back
+# put the result on the card, with its check run. A card that names a contract (--contract on ai-board-add) is run with
+# that contract in place of this command's --contract. A session that finished goes to review; one whose turns ran out goes back
 # to ready, a round more, with its closing account for the next session to start from and its proposals kept. One row per card: {card, title, outcome, check, proposals, turns, log}. Several
 # workers may run on one board. First it frees the cards of workers that died.
 export def ai-work [
     --dir(-d): path              # the project whose board it is (default: the current directory)
     --purpose(-u): string = 'reasoner'
-    --contract(-c): string = 'nu-developer'
+    --contract(-c): string = 'nu-developer'   # the contract for cards that do not name one of their own
     --max-cards(-n): int = 1     # stop after this many cards
     --choose                     # the model picks among the cards that may be taken
     --allow-run                  # as for ai-code: the model may run its proposals in a copy; the card's check is then run after each
@@ -115,6 +116,8 @@ export def ai-work [
         let files = ($card.files | append $waiting | uniq | each {|f| if $f in $waiting { $"($f).proposed" } else { $f } }
             | where {|f| ($root | path join $f | path type) != dir })
         let try_code = (if $allow_run and $card.check != '' { $card.check })
+        # a card may name its own contract, which then stands in for --contract
+        let contract = (if ($card.contract? | default '') != '' { $card.contract } else { $contract })
         let r = (try {
             with-env {AI_BOARD_CARD: $id} {
                 (ai-code (card-task $card ($try_code != null)) --dir $root --files $files --purpose $purpose --contract $contract --start-from $waiting --analysis=($card.kind == analysis)

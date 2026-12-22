@@ -12,7 +12,7 @@
 
 # The front matter: every card has all of these, in this order. `proposals` are the files a session left a
 # <path>.proposed for, waiting for the reviewer.
-const FRONT = {id: '', title: '', status: ready, size: M, kind: code, after: [], parent: '', files: [], check: '', by: '', rounds: 0, proposals: []}
+const FRONT = {id: '', title: '', status: ready, size: M, kind: code, after: [], parent: '', files: [], check: '', contract: '', by: '', rounds: 0, proposals: []}
 const STATUSES = [proposed ready doing review done blocked]
 const SIZES = [S M L]
 const KINDS = [code analysis docs]
@@ -175,6 +175,7 @@ export def ai-board-add [
     --parent: string = ''
     --files: list<string> = []       # paths to start from
     --check: string = ''             # one command that proves it: Nushell, run in the project with the proposals applied
+    --contract: string = ''          # the contract (system prompt) for this card's session; overrides ai-work --contract
     --status: string = 'ready'
     --by: string = 'reviewer'
 ] {
@@ -187,7 +188,7 @@ export def ai-board-add [
     let ids = (card-ids $board)
     let missing = ($after | append (if $parent != '' { [$parent] } else { [] }) | where {|a| $a not-in $ids })
     if ($missing | is-not-empty) { fail $"no such card: ($missing | str join ', ')" }
-    let card = ($FRONT | merge {title: ($title | str replace -ra '\s+' ' ' | str trim), status: $status, size: $size, kind: $kind, after: $after, parent: $parent, files: $files, check: $check}
+    let card = ($FRONT | merge {title: ($title | str replace -ra '\s+' ' ' | str trim), status: $status, size: $size, kind: $kind, after: $after, parent: $parent, files: $files, check: $check, contract: $contract}
         | insert body $body)
     let card = (logged $card $by $"added as ($status)")
     # two at once may want the same number: a hard link, unlike a move, fails when the name is taken

@@ -168,7 +168,26 @@ def test9 [] {
     assert equal (ai-board-accept T001 --dir $d | select status proposals) {status: done, proposals: []}
 }
 
+def test10 [] {
+    let d = (project)
+    # a card written with --contract keeps it through add, show and a status change
+    ai-board-add 'rust card' 'b' --dir $d --contract nu-plugin-developer | ignore
+    assert equal (ai-board-card T001 --dir $d | get contract) 'nu-plugin-developer'
+    assert ((ai-board-show --dir $d) has 'rust card')
+    ai-board-take T001 --by w --dir $d | ignore
+    assert equal (ai-board-card T001 --dir $d | select status contract) {status: doing, contract: nu-plugin-developer}
+    ai-board-hand-in T001 ok --dir $d | ignore
+    assert equal (ai-board-card T001 --dir $d | select status contract) {status: review, contract: nu-plugin-developer}
+    # a card written without the field still reads, as ''
+    let f = ($d | path join board T002.md)
+    "---\nid: T002\ntitle: old card\nstatus: ready\nsize: M\nkind: code\n---\n\nold brief\n" | save -f --raw $f
+    assert equal (ai-board-card T002 --dir $d | get contract) ''
+    said 'contract survives add, show and a status change' ok
+}
+
 def main [] {
+    # the session's own card must not make ai-board-accept refuse in the tests
+    $env.AI_BOARD_CARD = ''
     let tests = [
         [name run];
         ['1 next shows what may be taken' {|| test1 }]
@@ -180,6 +199,7 @@ def main [] {
         ['7 dead claims' {|| test7 }]
         ["8 the model's tools" {|| test8 }]
         ['9 done only with its proposals settled' {|| test9 }]
+        ['10 a card names its contract' {|| test10 }]
     ]
     for t in $tests { print $t.name; do $t.run }
     print $"($tests | length) passed"
