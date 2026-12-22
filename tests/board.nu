@@ -49,6 +49,14 @@ def test3 [] {
     assert equal $next [T001 T002]
     said next $next
     assert equal (ai-board-take T002 --dir $d).status doing
+    # a split that is refused: one part deleted, one left as proposed, the card reopened without them
+    let e = (project)
+    ai-board-add 'one' 'b' --dir $e | ignore
+    ai-board-split T001 [[title body]; [p1 b1] [p2 b2]] --dir $e | ignore
+    rm ($e | path join board T002.md)
+    let c = (ai-board-return T001 'do it whole' --dir $e)
+    assert equal ($c | select status after) {status: ready, after: []}
+    assert equal (ai-board-next --dir $e | get id) [T001]
     print (ai-board-show --dir $d | lines | each {|l| $'    ($l)' } | str join "\n")
 }
 
