@@ -10,6 +10,7 @@ export-env {
     use data/tools/nushell.nu
     use data/tools/rust.nu
     use data/tools/project.nu
+    use data/tools/board.nu
     $env.AI_CONFIG = {
         # the longest a request may take before it fails (and can be retried) rather than hang
         request_timeout: 15min
@@ -49,6 +50,8 @@ export use shortcut.nu *
 export use contract.nu *
 export use rag.nu *
 export use code.nu *
+export use board.nu *
+export use work.nu *
 export use decide.nu *
 
 export use integration/ollama.nu *

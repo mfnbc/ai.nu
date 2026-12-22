@@ -6,7 +6,7 @@
 
 [metadata]
 name = "nu-developer"
-version = 17
+version = 18
 description = "Write and change Nushell code under review: documentation and parser checked, changes proposed, never applied"
 
 [role]
@@ -15,7 +15,7 @@ persona = "Nushell developer"
 
 [action]
 verb = "Enact"
-tools = ["search_nu_docs", "nu_help", "check_nu_syntax", "find_files", "read_file", "propose_edit", "propose_write", "run_nu", "project_checks", "project_check"]
+tools = ["search_nu_docs", "nu_help", "check_nu_syntax", "find_files", "read_file", "propose_edit", "propose_write", "run_nu", "project_checks", "project_check", "board_list", "board_card", "board_split", "board_hand_in"]
 max_iterations = 24
 corpus = "nushell"
 

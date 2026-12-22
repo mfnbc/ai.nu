@@ -1,0 +1,160 @@
+# The worker of the task board (board.nu): takes a card, runs ai-code on it, puts what came of it on the card. It never
+# accepts a card and never applies a proposal: both are the reviewer's.
+use board.nu *
+use code.nu [ai-code]
+use contract.nu [ai-ask-batch ai-json]
+use data/tools/scratch.nu [proposal-scratch]
+
+def cut [n: int] { let t = $in; if ($t | str length -g) > $n { $"($t | str substring -g 0..<$n)…" } else { $t } }
+
+# The files a card's session may write to: two such sessions at once, or one on top of a proposal not yet reviewed,
+# would mix their changes in one <path>.proposed. An analysis writes nothing.
+def shares-files [card: record, others: list] {
+    if $card.kind == analysis { return [] }
+    $others | where {|o| $o.id != $card.id and $o.kind != analysis }
+        | where {|o| let theirs = (match $o.status { doing => ($o.files | append $o.proposals), review => $o.proposals, _ => [] })
+            $card.files | append $card.proposals | any {|f| $f in $theirs } }
+}
+
+# The model picks one of the cards; {id, reason}. When it gives no usable answer, the first card.
+def choose [cards: list, purpose: string] {
+    let list = ($cards | each {|c| $"($c.id) \(size ($c.size), ($c.kind), round ($c.rounds + 1)): ($c.title)\n    ($c.body | split row "\n## Log\n" | first | str replace -ra '\s+' ' ' | cut 300)" } | str join "\n")
+    let schema = {type: object, properties: {reason: {type: string}, id: {type: string, enum: ($cards | get id)}}, required: [reason id], additionalProperties: false}
+    let a = ([{system: "You choose your next task from a board. Take the one you can finish and check best in one short session. Answer with JSON: {\"reason\": one sentence, \"id\": the card's id}.",
+               user: $"The cards that may be taken:\n($list)", tag: 'ai-work choose', schema: $schema}] | ai-ask-batch --purpose $purpose --max-tokens 1500 | first)
+    let r = ($a.content | ai-json)
+    if ($r.id? | default '') in ($cards | get id) { {id: $r.id, reason: ($r.reason? | default '')} } else { {id: $cards.0.id, reason: 'no usable choice from the model: the first card'} }
+}
+
+# The next card, taken for this process; null when there is none left to take.
+def take-next [root: path, tried: list<string>, purpose: string, choose: bool, quiet: bool] {
+    loop {
+        let all = (ai-board --dir $root --full)
+        let ready = (ai-board-next --dir $root --full | where {|c| $c.id not-in $tried })
+        let free = ($ready | where {|c| shares-files $c $all | is-empty })
+        if ($free | is-empty) {
+            if ($ready | is-not-empty) and not $quiet { print -e $"($ready | get id | str join ', '): ready, but another card that is being done or reviewed has proposals for the same files" }
+            return null
+        }
+        let pick = (if $choose and ($free | length) > 1 { choose $free $purpose } else { {id: $free.0.id, reason: ''} })
+        # another worker may have been faster: then look again
+        let card = (try { ai-board-take $pick.id --by $"ai-work ($purpose)" --pid $nu.pid --dir $root } catch { null })
+        if $card == null { sleep (random int 50..300 | into duration --unit ms); continue }
+        # two workers can take two cards on one file in the same moment; each has written its own before it looks here,
+        # so at least one sees the other and steps back
+        let clash = (shares-files $card (ai-board --dir $root --full | where status == doing))
+        if ($clash | is-empty) {
+            return (if $pick.reason == '' { $card } else { ai-board-log $card.id $"chosen: ($pick.reason)" --by $card.by --dir $root })
+        }
+        ai-board-return $card.id $"($clash | get id | str join ', ') was taken at the same moment and starts from the same files" --by $card.by --no-round --dir $root
+        sleep (random int 200..2000 | into duration --unit ms)
+    }
+}
+
+# What the model is given: the card, its history when it has one, and how a card ends.
+def card-task [card: record, tries: bool] {
+    let parts = ($card.body | split row "\n## Log\n")
+    let events = ($parts | skip 1 | str join "\n" | lines | where {|l| $l =~ '(handed in|returned|check|reopened): ' } | last 6)
+    [$"($card.id) ($card.title)"
+     $"This is card ($card.id) of the project's task board \(size ($card.size), ($card.kind))."
+     ($parts | first | str trim)
+     (if ($card.after | is-not-empty) { $"Done before this card: ($card.after | str join ', ') \(board_card shows each). Do only what they leave open." })
+     (if ($events | is-not-empty) { $"What happened to this card before, the last line most recent. A line `returned` says what is still wrong or missing: start there:\n($events | str join "\n")" })
+     (if ($card.proposals | is-not-empty) { $"Proposals of an earlier round are waiting for: ($card.proposals | str join ', '). Your edits build on them; read <path>.proposed to see them." })
+     (if $card.check != '' { $"The card's check, which must pass with your proposals applied: `($card.check)`(if $tries { '. It runs after each of your proposals.' })" })
+     (if $card.kind == analysis { "How it ends: with your answer, which goes on the card for the reviewer." } else { "How it ends: when the work is proposed and tried, call board_hand_in, then answer briefly." })
+     "If the card is too big for one session or is really several tasks, call board_split early instead."
+    ] | compact | str join "\n\n"
+}
+
+# A card's check, run in a fresh copy of the project with these proposals applied (the session's own copy is gone by
+# now): {ok, text}.
+def run-check [root: path, check: string, proposals: list<string>, limit: duration] {
+    let session = $"check-(random chars --length 10)"
+    let list = ($nu.cache-dir | path join ai-code sessions $"($session).txt")
+    mkdir ($list | path dirname)
+    $proposals | str join (char newline) | save -f --raw $list
+    let secs = ($limit / 1sec | math ceil)
+    let sc = (with-env {AI_CODE_SESSION: $session} { proposal-scratch $root run })
+    let r = (with-env {AI_CODE_REAL_DIR: $root} { do { cd $sc.path; ^timeout -k 5 $secs nu -c $check } | complete })
+    # rm does not follow the links to real data the copy may hold
+    ^rm -rf -- $sc.path
+    rm -f $list
+    let last = ($"($r.stdout)\n($r.stderr)" | ansi strip | lines | where {|l| ($l | str trim) != '' } | last 8 | str join ' | ' | cut 700)
+    let how = (if $r.exit_code == 0 { 'PASS' } else if $r.exit_code in [124 137] { $"FAIL \(stopped after ($limit))" } else { $"FAIL \(exit ($r.exit_code))" })
+    {ok: ($r.exit_code == 0), text: $"($how), ($proposals | length) proposal\(s) applied: ($last)"}
+}
+
+# Work on the board's cards with the local model: take the next card (--choose: the model picks), run ai-code on it, and
+# put the result on the card, with its check run. A session that finished goes to review; one whose turns ran out goes back
+# to ready, a round more, with its closing account for the next session to start from and its proposals kept. One row per card: {card, title, outcome, check, proposals, turns, log}. Several
+# workers may run on one board. First it frees the cards of workers that died.
+export def ai-work [
+    --dir(-d): path              # the project whose board it is (default: the current directory)
+    --purpose(-u): string = 'reasoner'
+    --contract(-c): string = 'nu-developer'
+    --max-cards(-n): int = 1     # stop after this many cards
+    --choose                     # the model picks among the cards that may be taken
+    --allow-run                  # as for ai-code: the model may run its proposals in a copy; the card's check is then run after each
+    --max-turns: int
+    --no-think
+    --check-timeout: duration = 10min
+    --quiet(-q)
+] {
+    let root = ($dir | default (pwd) | path expand)
+    let freed = (ai-board-release --dir $root | where released)
+    if ($freed | is-not-empty) and not $quiet { print -e $"freed, their workers were gone: ($freed | get id | str join ', ')" }
+    mut rows = []
+    while ($rows | length) < $max_cards {
+        let card = (take-next $root ($rows | each {|r| $r.card }) $purpose $choose $quiet)
+        if $card == null { break }
+        let id = $card.id
+        if not $quiet { print -e $"(ansi cyan)($id) ($card.title)(ansi reset)" }
+        let waiting = ($card.proposals | where {|p| $root | path join $"($p).proposed" | path exists })
+        let card = ($card | update proposals $waiting)
+        let files = ($card.files | append $waiting | uniq | each {|f| if $f in $waiting { $"($f).proposed" } else { $f } }
+            | where {|f| ($root | path join $f | path type) != dir })
+        let try_code = (if $allow_run and $card.check != '' { $card.check })
+        let r = (try {
+            with-env {AI_BOARD_CARD: $id} {
+                (ai-code (card-task $card ($try_code != null)) --dir $root --files $files --purpose $purpose --contract $contract --start-from $waiting --analysis=($card.kind == analysis)
+                    --max-turns $max_turns --allow-run=$allow_run --try $try_code --no-think=$no_think --quiet=$quiet)
+            }
+        } catch {|e| {error: $e.msg} })
+        if $r.error? != null {
+            # the server or the set-up, not the card: no round, and no further card
+            let status = (ai-board-card $id --dir $root).status
+            if $status == doing { ai-board-return $id $"the session broke off \(the server or the set-up, not the card): ($r.error)" --by $card.by --no-round --dir $root }
+            $rows ++= [{card: $id, title: $card.title, outcome: 'session failed: stopped', check: '', proposals: [], turns: 0, log: ''}]
+            break
+        }
+        let mine = ($r.proposals | get -o path | default [] | each {|p| $p | str replace -r '(\.proposed)+$' '' } | uniq)
+        let proposals = ($waiting | append $mine | uniq)
+        let row = {card: $id, title: $card.title, outcome: '', check: '', proposals: $proposals, turns: $r.turns, log: $r.log}
+        let log = {|event: string| ai-board-log $id $event --by $card.by --proposals $mine --dir $root | ignore }
+        do $log $"session: (if $r.finished { 'finished' } else { 'NOT finished' }), ($r.turns) turns, proposals: (if ($mine | is-empty) { 'none' } else { $mine | str join ', ' }), log: ($r.log | str replace $nu.home-dir '~')"
+        if ($r.recurring_errors | is-not-empty) {
+            do $log $"recurring errors, perhaps the environment's: ($r.recurring_errors | each {|e| $'($e.count)x ($e.error)' } | str join ' | ' | cut 600)"
+        }
+        if (ai-board-card $id --dir $root).status != doing {
+            $rows ++= [($row | update outcome split)]
+            continue
+        }
+        let check = (if $card.check == '' or (not $r.finished and ($proposals | is-empty)) { '' } else {
+            let k = (try { run-check $root $card.check $proposals $check_timeout } catch {|e| {ok: false, text: $"FAIL \(it could not be run): ($e.msg)"} })
+            do $log $"check: ($k.text)"
+            if $k.ok { 'pass' } else { 'fail' }
+        })
+        # an analysis is its answer; for a change, the note the model handed in
+        let note = (open $r.log | get tools | where {|t| $t.tool == board_hand_in and ($t.result starts-with 'Noted') } | get -o args | default [] | last 1 | get -o 0)
+        let said = (if $note != null and $card.kind != analysis { $"done: ($note.done) | measured: ($note.measured) | unfinished: ($note.unfinished)" } else { $r.answer } | cut 1500)
+        if $r.finished {
+            ai-board-hand-in $id $said --dir $root
+            $rows ++= [($row | update outcome review | update check $check)]
+        } else {
+            let c = (ai-board-return $id $said --by $card.by --dir $root)
+            $rows ++= [($row | update outcome $"not finished: ($c.status), rounds ($c.rounds)" | update check $check)]
+        }
+    }
+    $rows
+}

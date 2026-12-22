@@ -255,6 +255,7 @@ export def ai-code [
                                  # its output goes back to the model with the parse checks (needs --allow-run)
     --resume: path               # a saved session (its log) to continue
     --pending                    # also start from the proposals already waiting in the project (their paths are written to the session's list at the start); for a second round on the same change
+    --start-from: list<string> = []   # as --pending, but only the proposals waiting for these paths
     --no-agents-md               # do not include the project's AGENTS.md in the system prompt
     --quiet(-q)
 ] {
@@ -263,7 +264,9 @@ export def ai-code [
     if $c.action.verb not-in [Investigate Enact] { error make {msg: $"contract ($contract) is ($c.action.verb): ai-code runs Investigate and Enact"} }
     let enact = ($c.action.verb == 'Enact' and not $analysis)
     let tools = ($c.action.tools | where {|t| $enact or not ($t | str starts-with 'propose') }
-        | where {|t| $allow_run or $t != 'run_nu' })
+        | where {|t| $allow_run or $t != 'run_nu' }
+        # the board's tools, only in a session that works on a card (ai-work)
+        | where {|t| ($env.AI_BOARD_CARD? | default '') != '' or not ($t | str starts-with 'board_') })
     let s = (ai-purpose-session $purpose)
     let max = ($max_turns | default ($c.action.max_iterations? | default 20))
     let thinking = if $no_think { 1 } else { 2 }
@@ -276,11 +279,11 @@ export def ai-code [
     let session = $"($start | format date '%Y%m%d-%H%M%S')-(random chars --length 4 | str lowercase)"
     $env.AI_CODE_SESSION = $session
     let session_list = ($nu.cache-dir | path join ai-code sessions $"($session).txt")
-    if $pending {
+    if $pending or ($start_from | is-not-empty) {
         # a second round on the same change: the proposals already waiting in the project are this session's to start from
         cd $root
         let waiting = (glob '**/*.proposed' --exclude [**/target/** **/target-review/** **/.git/**]
-            | each {|p| $p | path relative-to $root | str replace -r '\.proposed$' '' } | sort)
+            | each {|p| $p | path relative-to $root | str replace -r '\.proposed$' '' } | where {|p| $pending or $p in $start_from } | sort)
         mkdir ($session_list | path dirname)
         $waiting | str join (char newline) | save -f --raw $session_list
     }
@@ -333,6 +336,8 @@ export def ai-code [
         # the last two turns, reading and parse-checking) until it proposes. The server does not enforce the offered
         # list, so a call to a closed tool is refused below.
         let open = if not $enact { $tools } else if $step_turn >= $max - 1 { $tools | where {|t| $t | str starts-with 'propose' } } else if $gate > 0 and $unproposed >= $gate { $tools | where {|t| ($t | str starts-with 'propose') or $t in [read_file check_nu_syntax check_gd_syntax] } } else { $tools }
+        # a card can always be handed in or split: the ways out when nothing can be proposed
+        let open = ($open | append ($tools | where {|t| $t in [board_split board_hand_in] }) | uniq)
         $req = ($req | upsert tools ($fns | where {|f| $f.function.name in $open }))
         # a session past its context budget keeps the last tool results whole and the older ones to their first lines (a
         # file read whole fills a context; the model reads it again if it needs it)

@@ -64,6 +64,33 @@ ai-code "<the change in one or two sentences>" -d <project> --allow-run --no-thi
 - Data the code reads is linked into the copy by the project's `.ai-code-link`; outputs go to paths in the copy.
 - `--turn-tokens` (16k) caps a turn; a turn that only thought is asked to act.
 
+### A board instead of a brief each time
+
+Tasks can wait as cards in the project, `board/T001.md` each (kept in git), and `ai-work` takes them:
+
+```nu
+ai-board-add 'middle: the median of a list' "<the brief>" --size S --files [stats.nu] --check "<Nushell that fails when it is wrong>"
+ai-work --purpose reasoner --allow-run -n 3   # takes three cards in turn; --choose lets the model pick
+ai-board-show                                 # by status; ai-board-card T001 for one card with its log
+ai-board-accept T001                          # after its proposals are applied (mv) or deleted
+ai-board-return T001 "<what is still wrong>"  # the next session starts from this line and its earlier proposals
+```
+
+- A good card: one file (named in `--files`), one stated structure, counterexamples (what must not change), and a check
+  it can run, under two minutes. The brief says where to start. A question is `--kind analysis`: it proposes nothing.
+- The check runs in a copy with the proposals applied, and must exit non-zero when the result is wrong. Its verdict is
+  recorded, not obeyed: a card in review may say FAIL. Read the log before the diff: `NOT finished`, `recurring errors`.
+- The model may split its card. The parts are `proposed`: read them, edit the files if need be, then `ai-board-accept`
+  each (-> ready); the card itself comes up again when they are done. To refuse a split, delete the parts' files and
+  `ai-board-return` the card.
+- Turns that run out cost a round, as a return does; the third blocks the card for a person: rewrite its brief, then
+  `ai-board-return` it.
+- Two workers (one per server purpose) may run on one board. A card waits while another that is being done, or whose
+  proposals are not reviewed yet, has the same file: review promptly or the board stalls.
+- A killed worker's card is freed by the next `ai-work`, or by `ai-board-release`. Its proposals stay in the project,
+  unlisted: `ai-code-proposals`.
+- Only the reviewer accepts and applies. Neither the worker nor the model has a way to.
+
 ## Review
 
 Review against the coder's standards, which are also my skills: nushell-pro (hustcer/nushell-craft) on correctness
