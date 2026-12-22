@@ -21,8 +21,8 @@ export-env {
     }
     ai-config-env-tools board_card {
         schema: {
-            description: "One card of the task board, whole: its fields, its brief and its log (what earlier sessions did, why it was returned)."
-            parameters: {type: object, properties: {id: {type: string, description: "The card's id, e.g. T004; without it, your own card"}}, required: []}
+            description: "One card of the task board, whole: its fields, its brief and its log (what earlier sessions did, why it was returned). Your own card is already whole in your task; this is for the others."
+            parameters: {type: object, properties: {id: {type: string, description: "The card's id, e.g. T004"}}, required: []}
         }
         handler: {|x, ctx|
             let id = ($x.id? | default '' | if $in == '' { own-card } else { $in })

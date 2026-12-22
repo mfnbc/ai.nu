@@ -132,7 +132,7 @@ export def ai-work [
         let proposals = ($waiting | append $mine | uniq)
         let row = {card: $id, title: $card.title, outcome: '', check: '', proposals: $proposals, turns: $r.turns, log: $r.log}
         let log = {|event: string| ai-board-log $id $event --by $card.by --proposals $mine --dir $root | ignore }
-        do $log $"session: (if $r.finished { 'finished' } else { 'NOT finished' }), ($r.turns) turns, proposals: (if ($mine | is-empty) { 'none' } else { $mine | str join ', ' }), log: ($r.log)"
+        do $log $"session: (if $r.finished { 'finished' } else { 'NOT finished' }), ($r.turns) turns, proposals: (if ($mine | is-empty) { 'none' } else { $mine | str join ', ' }), log: ($r.log | str replace $nu.home-dir '~')"
         if ($r.recurring_errors | is-not-empty) {
             do $log $"recurring errors, perhaps the environment's: ($r.recurring_errors | each {|e| $'($e.count)x ($e.error)' } | str join ' | ' | cut 600)"
         }
@@ -147,7 +147,7 @@ export def ai-work [
         })
         # an analysis is its answer; for a change, the note the model handed in
         let note = (open $r.log | get tools | where {|t| $t.tool == board_hand_in and ($t.result starts-with 'Noted') } | get -o args | default [] | last 1 | get -o 0)
-        let said = (if $note != null and $card.kind != analysis { $"done: ($note.done). measured: ($note.measured). unfinished: ($note.unfinished)" } else { $r.answer } | cut 1500)
+        let said = (if $note != null and $card.kind != analysis { $"done: ($note.done) | measured: ($note.measured) | unfinished: ($note.unfinished)" } else { $r.answer } | cut 1500)
         if $r.finished {
             ai-board-hand-in $id $said --dir $root
             $rows ++= [($row | update outcome review | update check $check)]

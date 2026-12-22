@@ -53,7 +53,7 @@ def main [] {
     assert equal ($r | select outcome check) [[outcome check]; [review pass] [review fail] [review fail]]
     let body = (do $run $d "ai-board-card T001").body
     assert ($body has 'PASS, 1 proposal(s) applied: kept') $body
-    assert ($body has 'handed in: done: wrote. measured: 3 of 3. unfinished: nothing')
+    assert ($body has 'handed in: done: wrote | measured: 3 of 3 | unfinished: nothing')
     assert ((do $run $d "ai-board-card T003").body has 'stopped after 2sec')
     assert equal (open --raw ($d | path join a.nu)) 'export def f [] { 1 }'
     assert equal (open ($data | path join x.txt)) kept
