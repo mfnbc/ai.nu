@@ -58,10 +58,12 @@ def card-task [card: record, tries: bool] {
     [$"($card.id) ($card.title)"
      $"This is card ($card.id) of the project's task board \(size ($card.size), ($card.kind))."
      ($parts | first | str trim)
-     (if ($events | is-not-empty) { $"What happened to this card before, the last line most recent. A line `returned` is what the reviewer wants different:\n($events | str join "\n")" })
+     (if ($card.after | is-not-empty) { $"Done before this card: ($card.after | str join ', ') \(board_card shows each). Do only what they leave open." })
+     (if ($events | is-not-empty) { $"What happened to this card before, the last line most recent. A line `returned` says what is still wrong or missing: start there:\n($events | str join "\n")" })
      (if ($card.proposals | is-not-empty) { $"Proposals of an earlier round are waiting for: ($card.proposals | str join ', '). Your edits build on them; read <path>.proposed to see them." })
      (if $card.check != '' { $"The card's check, which must pass with your proposals applied: `($card.check)`(if $tries { '. It runs after each of your proposals.' })" })
-     "How it ends: when the work is proposed and tried, call board_hand_in, then answer briefly. If the card is too big for one session or is really several tasks, call board_split early instead."
+     (if $card.kind == analysis { "How it ends: with your answer, which goes on the card for the reviewer." } else { "How it ends: when the work is proposed and tried, call board_hand_in, then answer briefly." })
+     "If the card is too big for one session or is really several tasks, call board_split early instead."
     ] | compact | str join "\n\n"
 }
 
@@ -84,8 +86,8 @@ def run-check [root: path, check: string, proposals: list<string>, limit: durati
 }
 
 # Work on the board's cards with the local model: take the next card (--choose: the model picks), run ai-code on it, and
-# put the result on the card. An answer or a proposal goes to review with the card's check run; a session that stopped
-# with neither costs the card a round. One row per card: {card, title, outcome, check, proposals, turns, log}. Several
+# put the result on the card, with its check run. A session that finished goes to review; one whose turns ran out goes back
+# to ready, a round more, with its closing account for the next session to start from and its proposals kept. One row per card: {card, title, outcome, check, proposals, turns, log}. Several
 # workers may run on one board. First it frees the cards of workers that died.
 export def ai-work [
     --dir(-d): path              # the project whose board it is (default: the current directory)
@@ -115,7 +117,7 @@ export def ai-work [
         let try_code = (if $allow_run and $card.check != '' { $card.check })
         let r = (try {
             with-env {AI_BOARD_CARD: $id} {
-                (ai-code (card-task $card ($try_code != null)) --dir $root --files $files --purpose $purpose --contract $contract --start-from $waiting
+                (ai-code (card-task $card ($try_code != null)) --dir $root --files $files --purpose $purpose --contract $contract --start-from $waiting --analysis=($card.kind == analysis)
                     --max-turns $max_turns --allow-run=$allow_run --try $try_code --no-think=$no_think --quiet=$quiet)
             }
         } catch {|e| {error: $e.msg} })
@@ -128,27 +130,31 @@ export def ai-work [
         }
         let mine = ($r.proposals | get -o path | default [] | each {|p| $p | str replace -r '(\.proposed)+$' '' } | uniq)
         let proposals = ($waiting | append $mine | uniq)
-        let finished = ($r.finished? | default (not ($r.answer | str starts-with '(stopped')))
         let row = {card: $id, title: $card.title, outcome: '', check: '', proposals: $proposals, turns: $r.turns, log: $r.log}
-        ai-board-log $id $"session: ($r.turns) turns, proposals: (if ($mine | is-empty) { 'none' } else { $mine | str join ', ' }), log: ($r.log)" --by $card.by --proposals $mine --dir $root
+        let log = {|event: string| ai-board-log $id $event --by $card.by --proposals $mine --dir $root | ignore }
+        do $log $"session: (if $r.finished { 'finished' } else { 'NOT finished' }), ($r.turns) turns, proposals: (if ($mine | is-empty) { 'none' } else { $mine | str join ', ' }), log: ($r.log)"
+        if ($r.recurring_errors | is-not-empty) {
+            do $log $"recurring errors, perhaps the environment's: ($r.recurring_errors | each {|e| $'($e.count)x ($e.error)' } | str join ' | ' | cut 600)"
+        }
         if (ai-board-card $id --dir $root).status != doing {
             $rows ++= [($row | update outcome split)]
             continue
         }
-        let note = (open $r.log | get tools | where {|t| $t.tool == board_hand_in and ($t.result starts-with 'Noted') } | get -o args | default [] | last 1 | get -o 0)
-        if not $finished and ($mine | is-empty) and $note == null {
-            let c = (ai-board-return $id $"stopped after ($r.turns) turns with no answer and no proposal" --by $card.by --dir $root)
-            $rows ++= [($row | update outcome $"stopped: ($c.status), round ($c.rounds)")]
-            continue
-        }
-        let check = (if $card.check == '' { '' } else {
+        let check = (if $card.check == '' or (not $r.finished and ($proposals | is-empty)) { '' } else {
             let k = (try { run-check $root $card.check $proposals $check_timeout } catch {|e| {ok: false, text: $"FAIL \(it could not be run): ($e.msg)"} })
-            ai-board-log $id $"check: ($k.text)" --by $card.by --dir $root
+            do $log $"check: ($k.text)"
             if $k.ok { 'pass' } else { 'fail' }
         })
-        let said = (if $note != null { $"done: ($note.done). measured: ($note.measured). unfinished: ($note.unfinished)" } else { $r.answer })
-        ai-board-hand-in $id ((if $finished { '' } else { 'THE TURNS RAN OUT, probably unfinished. ' }) + ($said | cut 1500)) --dir $root
-        $rows ++= [($row | update outcome review | update check $check)]
+        # an analysis is its answer; for a change, the note the model handed in
+        let note = (open $r.log | get tools | where {|t| $t.tool == board_hand_in and ($t.result starts-with 'Noted') } | get -o args | default [] | last 1 | get -o 0)
+        let said = (if $note != null and $card.kind != analysis { $"done: ($note.done). measured: ($note.measured). unfinished: ($note.unfinished)" } else { $r.answer } | cut 1500)
+        if $r.finished {
+            ai-board-hand-in $id $said --dir $root
+            $rows ++= [($row | update outcome review | update check $check)]
+        } else {
+            let c = (ai-board-return $id $said --by $card.by --dir $root)
+            $rows ++= [($row | update outcome $"not finished: ($c.status), rounds ($c.rounds)" | update check $check)]
+        }
     }
     $rows
 }

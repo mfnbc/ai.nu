@@ -42,7 +42,7 @@ def test3 [] {
     assert equal (ai-board-next --dir $d | get id) [T001]
     for id in [T003 T004] {
         ai-board-accept $id --dir $d | ignore; ai-board-take $id --dir $d | ignore
-        assert (T002 not-in (ai-board-next --dir $d | get -o id | default []))
+        assert ('T002' not-in (ai-board-next --dir $d | get -o id | default []))
         ai-board-hand-in $id ok --dir $d | ignore; ai-board-accept $id --dir $d | ignore
     }
     let next = (ai-board-next --dir $d | get id)

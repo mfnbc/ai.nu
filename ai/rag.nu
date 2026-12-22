@@ -35,6 +35,8 @@ def embed-chunk [s, texts: list<string>, --tries: int = 0] {
     let r = (http post -e -f -t application/json -m ($env.AI_CONFIG?.request_timeout? | default 15min)
         --headers [Authorization $"Bearer ($s.api_key? | default '')"]
         $"($s.baseurl)/embeddings" {model: $s.model, input: $texts, encoding_format: float})
+    # no response at all: `http post --full` then returns a null status
+    if $r.status == null { error make {msg: "the embedding server did not answer: the search is down, not the query at fault"} }
     if $r.status == 200 { return ($r.body.data | sort-by index | get embedding) }
     let why = ($r.body | to json -r | str substring 0..300)
     # a refusal for size is known by its message (llama.cpp sends it as a 500: "input (517 tokens) is too large")

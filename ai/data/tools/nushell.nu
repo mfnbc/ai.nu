@@ -17,6 +17,54 @@ def inside [p: string] {
     if $a == $root or ($a | str starts-with $"($root)/") { $a } else { null }
 }
 
+# Parse errors whose message does not say what to write although the cause is mechanical (chosen from the first errors
+# of 558 failed checks, 2026-12-22): where the message and the line it quotes both match, the fix goes with it.
+const PARSE_FIXES = [
+    [message line fix];
+    ['expected arrow|expected colon' 'def .*\]\s*(:|->)' 'a result type is written with its input type: `def f [s: string]: nothing -> bool {`']
+    ['Extra tokens' '^let mut ' 'a mutable variable is `mut x = ...`, not `let mut`']
+    ['Missing required positional' '\{ *[a-z][\w-]* *\}' 'a closure passes the item on itself: `each {|x| my-command $x }`']
+    ['expected \.\.' '\$\w+\?' '`$x?` is not syntax: `?` marks a step of a cell path (`$x.field?`)']
+    ['Incomplete math|expected block, closure or record' '\b(and|or)$' 'a condition over several lines goes in parentheses, whole: `if ($a and`, then `$b) {`']
+]
+
+# The file that `use <m>` reads from the directory `d`: the file named, or a package's mod.nu; '' when there is none.
+def module-file [d: string, m: string] {
+    let f = ($d | path join ($m | str trim -c '"' | str trim -c "'"))
+    [$f $"($f).nu" ($f | path join mod.nu)] | where {|p| ($p | path exists) and ($p | path type) == file } | get -o 0 | default ''
+}
+
+# The names in a `use` list (`[a b]`).
+def use-list [what: string] {
+    $what | str trim -c '[' | str trim -c ']' | split row -r '[\s,]+' | where {|x| $x != '' } | each {|x| $x | str trim -c '"' }
+}
+
+# The commands a module file makes available: those it exports, and those it re-exports from other files.
+def module-exports [f: string, --depth: int = 4] {
+    if $f == '' or $depth == 0 { return [] }
+    let text = (open --raw $f)
+    let own = ($text | parse --regex '(?m)^\s*export\s+def\s+(?:--\w+\s+)*[\x27"]?(?<n>[^\s"\x27\[]+)' | get n)
+    $text | parse --regex '(?m)^\s*export\s+use\s+(?<m>\S+)\s+(?<what>\[[^\]]*\]|\*)' | each {|u|
+        if $u.what == '*' { module-exports (module-file ($f | path dirname) $u.m) --depth ($depth - 1) } else { use-list $u.what }
+    } | flatten | append $own | uniq
+}
+
+# Where the project defines a command: "defined in <file>, ..." with how to reach it, or null when it does not. A model
+# that calls a command its package does not export reads only that the name is unknown.
+def where-defined [name: string, root: string] {
+    let pat = $"^\\s*\(export\\s+)?def\\s+\(--\\w+\\s+)*[\"']?($name | str replace -ra '([^\w -])' '\$1')[\"']?\\s*\\["
+    let hits = (do { cd $root; ^grep -rnE --include=*.nu --exclude-dir=target --exclude-dir=.git --exclude-dir=scratch $pat . } | complete | get stdout | lines)
+    if ($hits | is-empty) { return null }
+    let h = ($hits | first | parse --regex '^\./(?<file>[^:]+):(?<line>\d+):(?<text>.*)$' | first)
+    if ($h.text =~ '^\s*export') {
+        # the package that brings it: the outermost directory above the file whose mod.nu makes the name available
+        let above = ($h.file | path dirname | path split)
+        let pkg = (1..<(($above | length) + 1) | each {|i| $above | first $i | path join }
+            | where {|p| $name in (module-exports (module-file $root $p)) } | get -o 0)
+        $"`($name)` is defined in ($h.file):($h.line); load it with " + (if $pkg != null { $"`use ($pkg) *`" } else { $"`use ($h.file) ($name)` \(no mod.nu exports it\)" })
+    } else { $"`($name)` is defined in ($h.file):($h.line) but not exported: only that file can call it" }
+}
+
 # The parser's diagnostics as "line N: message" with the line quoted, plus the names that would run as external
 # programs although no such program exists (an invented command parses as an external call, so the parser alone
 # misses it). "OK" when both are clean.
@@ -25,32 +73,30 @@ def inside [p: string] {
 export def nu-check [code: string, --near: string] {
     let dir = if $near != null and ($near | path dirname | path exists) { $near | path dirname } else { $nu.temp-dir? | default '/tmp' }
     let defs_in = {|text: string| $text | parse --regex '(?m)^\s*(?:export\s+)?def\s+(?:--\w+\s+)*[\x27"]?([^\s\x27"\[]+)' | get capture0 }
-    let defined = if $near == null { [] } else {
-        let texts = ([$near $"($near).proposed"] | where {|f| $f | path exists } | each {|f| open --raw $f })
-        # the commands the file imports: `use ./m.nu [a b]` and `use ./m.nu name` name them, `use ./m.nu *` takes every def of m.nu
-        let uses = ($texts | each {|t| $t | parse --regex '(?m)^\s*(?:export\s+)?use\s+(?<m>\S+)\s+(?<what>\[[^\]]*\]|\*|\S+)' } | flatten)
+    # a snippet that belongs to no file runs from the project's root (run_nu), so its `use` paths resolve from there
+    let base = if $near == null { code-dir } else { $near | path dirname }
+    let defined = (do {
+        let texts = (if $near == null { [$code] } else { [$near $"($near).proposed"] | where {|f| $f | path exists } | each {|f| open --raw $f } })
+        # the commands the file imports: `use ./m.nu [a b]` and `use ./m.nu name` name them, `use ./m.nu *` takes every
+        # def of m.nu, and `use package *` what its mod.nu makes available
+        let uses = ($texts | each {|t| $t | parse --regex '(?m)(?:^|;)\s*(?:export\s+)?use\s+(?<m>[^\s;]+)\s+(?<what>\[[^\]]*\]|\*|[^\s;]+)' } | flatten)
         let imported = ($uses | each {|u|
-            let bare = (not ($u.what | str starts-with '['))
-            if $u.what == '*' or $bare {
-                let f = ($near | path dirname | path join ($u.m | str trim -c '"' | str trim -c "'"))
-                # `use file name` imports one command from that file, not a package's mod.nu
-                let f = if $bare {
-                    if ($f | path type) == file { $f } else if ($"($f).nu" | path exists) { $"($f).nu" } else { '' }
-                } else if ($f | path type) == file { $f } else if ($"($f).nu" | path exists) { $"($f).nu" } else if ($f | path join mod.nu | path exists) { $f | path join mod.nu } else { '' }
-                if $f == '' { [] } else { do $defs_in (open --raw $f) }
-            } else { $u.what | str trim -c '[' | str trim -c ']' | split row -r '\s+' | where {|x| $x != '' } | each {|x| $x | str trim -c '"' } }
+            if ($u.what | str starts-with '[') { use-list $u.what } else {
+                let f = (module-file $base $u.m)
+                if $f == '' { [] } else if ($f | path basename) == mod.nu { module-exports $f } else { do $defs_in (open --raw $f) }
+            }
         } | flatten)
         # a module of a package also sees what the package's mod.nu imported before it (a sibling module's commands
         # called in a closure resolve that way), so every name mod.nu imports counts as known
-        let package = ($near | path dirname | path join mod.nu)
-        let siblings = (if ($package | path exists) and ($near | path basename) != mod.nu {
-            open --raw $package | parse --regex '(?m)^\s*(?:export\s+)?use\s+\S+\s+(?<what>\[[^\]]*\])' | get what
-                | each {|w| $w | str trim -c '[' | str trim -c ']' | split row -r '\s+' | where {|x| $x != '' } | each {|x| $x | str trim -c '"' } } | flatten
+        let package = ($base | path join mod.nu)
+        let siblings = (if $near != null and ($package | path exists) and ($near | path basename) != mod.nu {
+            open --raw $package | parse --regex '(?m)^\s*(?:export\s+)?use\s+\S+\s+(?<what>\[[^\]]*\])' | get what | each {|w| use-list $w } | flatten
         } else { [] })
-        $texts | each {|t| do $defs_in $t } | flatten | append $imported | append $siblings | uniq }
+        $texts | each {|t| do $defs_in $t } | flatten | append $imported | append $siblings | uniq })
     let f = (mktemp --tmpdir-path $dir --suffix .nu .ai-code-check-XXXXXXXX)
     $code | save -f --raw $f
-    let r = (do { ^nu --no-config-file --ide-check 50 $f } | complete)
+    let lib = (if $near == null { [-I $base] } else { [] })
+    let r = (do { ^nu --no-config-file ...$lib --ide-check 50 $f } | complete)
     rm -f $f
     let bytes = ($code | encode utf8)
     let lines = ($code | lines)
@@ -60,8 +106,10 @@ export def nu-check [code: string, --near: string] {
     let elsewhere = ($found | where {|d| $d.span.start >= ($code | encode utf8 | bytes length) } | length)
     let diags = ($found | where {|d| $d.span.start < ($code | encode utf8 | bytes length) }
         | each {|d|
-            let n = ($bytes | bytes at 0..<([$d.span.start ($bytes | length)] | math min) | decode utf-8 | lines | length | [$in 1] | math max)
-            $"line ($n): ($d.severity): ($d.message)\n    ($lines | get -o ($n - 1) | default '' | str trim)" })
+            let n = ($bytes | bytes at 0..<([$d.span.start ($bytes | length)] | math min) | decode utf-8 | $"($in)|" | lines | length)
+            let line = ($lines | get -o ($n - 1) | default '' | str trim)
+            let fix = ($PARSE_FIXES | where {|p| $d.message =~ $p.message and $line =~ $p.line } | get -o 0.fix)
+            $"line ($n): ($d.severity): ($d.message)\n    ($line)(if $fix != null { $"\n    fix: ($fix)" })" })
     let unknown = (try { ast --flatten $code } catch { [] } | where shape == shape_external | get content | uniq
         | where {|c| not ($c | str starts-with '^') and $c not-in $defined and (which $c | is-empty) })
         | each {|c| $"`($c)` is not a Nushell command \(it would run as an external program, and none is installed\)" }
@@ -112,7 +160,8 @@ export-env {
                 # by name or description, else the commands sharing the first word (`str trimm` -> the str commands)
                 let found = (help commands | where {|h| ($h.name | str contains $c) or ($h.description | str lowercase | str contains ($c | str lowercase)) }
                     | if ($in | is-empty) { help commands | where {|h| ($h.name | split row ' ' | first) == ($c | split row ' ' | first) } } else { $in } | first 15)
-                if ($found | is-empty) { $"No command `($c)`, and none matching it." } else {
+                let here = (where-defined $c (code-dir))
+                if $here != null { $"Not a built-in command, but this project's: ($here). Its help: that `use`, then `help ($c)`, in run_nu." } else if ($found | is-empty) { $"No command `($c)`, and none matching it." } else {
                     $"No command `($c)`. Matching commands:\n" + ($found | each {|h| $"- ($h.name): ($h.description)" } | str join "\n") }
             }
         }
@@ -219,7 +268,11 @@ export-env {
             let r = (do { cd $sc.path; ^timeout 60 nu -c $x.code } | complete)
             let out = ($r.stdout | ansi strip | str substring 0..<4000)
             let err = ($r.stderr | ansi strip | str substring 0..<3000)
-            if $r.exit_code == 0 { $out } else { $"exit ($r.exit_code)\n($err)\n($out)" }
+            if $r.exit_code == 0 { return $out }
+            # a command that exists in the project but was not loaded reads as an unknown external: say where it is
+            let unknown = ($err | parse --regex '`(?<n>[^`]+)` is neither a Nushell' | get -o 0.n)
+            let here = if $unknown == null { null } else { where-defined $unknown $sc.path }
+            $"exit ($r.exit_code)\n($err)(if $here != null { $"\n($here)" })\n($out)"
         }
     }
 }

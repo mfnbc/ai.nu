@@ -23,6 +23,12 @@ const GATE_AFTER = 10
 # under a 131,072-token context; the last tool results kept whole
 const CONTEXT_CHARS = 330000
 const KEEP_TOOL_RESULTS = 8
+# the same error line this many times in a session is reported to the reviewer (recurring_errors)
+const RECURRING = 3
+# the closing request, when the turns are spent without an answer: sent with no tools, so the reply can only be words
+const CLOSING = "The turns are spent and every tool is closed. Answer now, in words, from what you have seen in this session. Give the result asked for as far as you got, with its numbers; then what you proposed, if anything, and what its last check or run showed; then what is unfinished, untested or failing. Do not guess at what you did not see."
+# an analysis session's rules, put before its task (--analysis)
+const ANALYSIS = "This session is an analysis: the answer you write is the whole result. There are no propose tools and no file is wanted, so ignore the instructions about proposing. Work in run_nu (a longer script goes in its code), and answer as soon as you have what the task asks: the numbers, the examples, and what you could not establish."
 
 # Build or update the `nushell` corpus. Only changed passages are embedded again, so it is cheap to rerun after a
 # Nushell upgrade or a docs pull.
@@ -209,12 +215,28 @@ def standard-text [st: record] {
     {name: $st.name, source: $"($repo)@($rev)", text: ($"# Standard: ($st.name) \(($repo) @ ($rev)\)\n\n" + ($parts | str join "\n"))}
 }
 
+# The line that names a failed result's error: what the shell or the tool said, without the place. Null when it did
+# not fail.
+def error-line [result: string] {
+    let ls = ($result | lines | each {|l| $l | str trim })
+    let head = ($ls | get -o 0 | default '')
+    if ($head | str starts-with 'Error: ') { return $head }
+    if $head !~ '^exit [1-9]' { return null }
+    # an unknown command is only called an external failure; its help line has the name
+    let unknown = ($ls | parse --regex '^help: (?<l>`.+` is neither a Nushell built-in)' | get -o 0.l)
+    if $unknown != null { return $unknown }
+    $ls | where {|l| $l =~ '^(x|×|error(\[\w+\])?:) ' } | get -o 0 | default $head
+}
+
 def log-dir [] { $nu.data-dir | path join ai-code }
 
 # Ask a local model to write or change Nushell code, under a contract with tools (default nu-developer). Returns
-# {answer, proposals, turns, tools, log}: proposals are the <path>.proposed files written in this session, for the
-# reviewer to diff, apply (mv) or reject (rm). --resume <log> continues a session with the reviewer's answer as the
-# task. With --steps, the task is the goal and the steps come one at a time: each is given when the last is answered,
+# {answer, finished, proposals, turns, tools, recurring_errors, log}: proposals are the <path>.proposed files written in
+# this session, for the reviewer to diff, apply (mv) or reject (rm). When the turns run out, one more is asked for with
+# every tool closed: `finished` is then false and the answer is the model's account of what it has and what is missing.
+# recurring_errors are the error lines met three times or more: often a broken environment, which the model works
+# around rather than reports. --analysis is for a question whose answer is the result: no proposals, no gate.
+# --resume <log> continues a session with the reviewer's answer as the task. With --steps, the task is the goal and the steps come one at a time: each is given when the last is answered,
 # in the same session, with its own turn budget (the model works better on a step than on the whole at once).
 export def ai-code [
     task: string
@@ -225,6 +247,7 @@ export def ai-code [
     --contracts: string          # the directory of the contract (default: ai.nu's own)
     --steps(-s): list<string> = []   # the work in order, given one at a time (the task is then the goal)
     --max-turns: int             # per step; default: the contract's max_iterations
+    --analysis                   # a question, not a change: the propose tools and the gate that asks for proposals are off
     --allow-run                  # let the model run Nushell snippets in the project (run_nu)
     --no-think                   # ask without the model's thinking (faster, weaker)
     --turn-tokens: int = 16000   # the most one turn may generate, thinking included (unbounded, a runaway think outlasted the request timeout)
@@ -239,7 +262,8 @@ export def ai-code [
     let root = ($dir | default (pwd) | path expand)
     let c = (ai-contract-load $contract --dir ($contracts | default $CONTRACTS))
     if $c.action.verb not-in [Investigate Enact] { error make {msg: $"contract ($contract) is ($c.action.verb): ai-code runs Investigate and Enact"} }
-    let tools = ($c.action.tools | where {|t| $c.action.verb == 'Enact' or ($t | str starts-with 'propose') == false }
+    let enact = ($c.action.verb == 'Enact' and not $analysis)
+    let tools = ($c.action.tools | where {|t| $enact or not ($t | str starts-with 'propose') }
         | where {|t| $allow_run or $t != 'run_nu' }
         # the board's tools, only in a session that works on a card (ai-work)
         | where {|t| ($env.AI_BOARD_CARD? | default '') != '' or not ($t | str starts-with 'board_') })
@@ -284,13 +308,13 @@ export def ai-code [
     let n = ($steps | length)
     let first = if $n == 0 { $"Task: ($task)" } else {
         $"Goal: ($task)\n\nThis is built a step at a time. Do only the current step: propose it, try it, and when it works answer briefly with what works and what you learned. The next step follows your answer.\n\nStep 1 of ($n): ($steps | first)" }
-    let opening = ([$"Working directory: ($root)" $first] | append (if $shown != '' { [$"Files:\n\n($shown)"] } else { [] }) | str join "\n\n")
+    let opening = ([$"Working directory: ($root)"] | append (if $analysis { [$ANALYSIS] } else { [] }) | append $first | append (if $shown != '' { [$"Files:\n\n($shown)"] } else { [] }) | str join "\n\n")
     let fns = ($tools | each {|t| $env.AI_TOOLS | get -o $t | get -o schema | if $in == null { null } else { {type: function, function: ($in | select name description parameters)} } } | compact)
     let log = if $resume != null { $resume | path expand } else {
         mkdir (log-dir); (log-dir) | path join $"($start | format date '%Y%m%d-%H%M%S')-($task | str replace -ra '[^A-Za-z0-9]+' '-' | str substring 0..<40).nuon" }
     mut req = if $resume != null {
         let prev = (open $log)
-        $prev.req | ai-req $s -r user $task
+        $prev.req | ai-req $s -r user (if $analysis { $"($ANALYSIS)\n\n($task)" } else { $task })
     } else {
         null | ai-req $s | ai-req $s -r system $system | ai-req $s -r user $opening
     } | upsert tools $fns | upsert tool_choice auto | upsert max_tokens $turn_tokens
@@ -302,7 +326,7 @@ export def ai-code [
     mut step_turn = 0     # turns in the current step
     mut lookups = 0       # consecutive turns that only looked things up
     mut unproposed = 0    # consecutive turns without a proposal (Enact)
-    let enact = ($c.action.verb == 'Enact')
+    mut errors = []       # the error line of every failed call and --try
     # the contract may set its own gate (action.gate_after; 0 turns it off: a compiler in the loop keeps the work moving)
     let gate = ($c.action.gate_after? | default $GATE_AFTER)
     while $step_turn < $max {
@@ -357,18 +381,21 @@ export def ai-code [
         for t in ($r.tools | enumerate) {
             let name = $t.item.function.name
             let args = (try { $t.item.function.arguments | from json } catch { $t.item.function.arguments })
-            let before = ($used | where {|u| $u.tool == $name and $u.args == $args } | get -o 0.turn)
+            let before = ($used | where {|u| $u.tool == $name and $u.args == $args } | get -o 0)
             let result = if $name not-in $tools { $"Tool `($name)` is not available in this session." } else if $name not-in $open {
                 $"Closed: `($name)` is closed until you propose \(($unproposed) turns without a proposal\). Open now: ($open | str join ', '). Propose your current version; the other tools reopen after it." } else {
                 try { do ($env.AI_TOOLS | get $name | get handler) $args {} | into string } catch {|e| $"Error: ($e.msg)" } }
             if not $quiet { print -e $"(ansi grey)[($turn)] ($name) ($args | to nuon | str substring 0..<160)(ansi reset)" }
-            $used ++= [{turn: $turn, tool: $name, args: $args, result: ($result | str substring 0..<400)}]
+            $errors ++= [(error-line $result)]
+            let md5 = ($result | hash md5)
+            $used ++= [{turn: $turn, tool: $name, args: $args, result: ($result | str substring 0..<400), md5: $md5}]
             # notes from the loop, on the turn's last result: a repeated call, a run of lookups, the turn limit
             let notes = ([
-                (if $before != null { $"You made this exact call at turn ($before); its answer has not changed." })
-                (if $t.index == $last and $lookups >= 5 { $"($lookups) turns of lookups in a row. What the documentation has not settled by now, it will not: try it with run_nu if this session has it, otherwise write the code so that both outcomes are handled, and tell the reviewer. Then propose." })
+                (if $before != null and $before.md5? == $md5 { $"You made this exact call at turn ($before.turn), and it returned exactly this." })
+                (if $t.index == $last and $lookups >= 5 { $"($lookups) turns of lookups in a row. What the documentation has not settled by now, it will not: try it with run_nu if this session has it, otherwise write the code so that both outcomes are handled, and tell the reviewer.(if $enact { ' Then propose.' })" })
                 (if $t.index == $last and $enact and $gate > 0 and $unproposed + 1 == $gate - 2 { $"($unproposed + 1) turns without a proposal; in two more, the tools close until you propose. Propose a complete first version and refine it by proposing again \(each proposal builds on the last\)." })
                 (if $t.index == $last and $enact and $step_turn == $max - 2 { "Two turns are left, and from the next one only the propose tools remain. Propose what you have, and say what is unsure." })
+                (if $t.index == $last and not $enact and $step_turn == $max - 2 { "Two turns are left; after them every tool closes and you answer from what you have. Get the one fact the answer most needs." })
             ] | compact)
             # an empty tool message is dropped by some servers (llama.cpp), leaving the assistant's tool calls unanswered:
             # the request then fails with "Cannot continue an assistant message that contains tool calls"
@@ -405,6 +432,7 @@ export def ai-code [
             } | compact))
             let tried = (if $try == null or not $allow_run { [] } else {
                 let t = (do { cd $sc.path; ^timeout 120 nu -c $try } | complete)
+                if $t.exit_code != 0 { $errors ++= [(error-line $"exit ($t.exit_code)\n($t.stderr | ansi strip)")] }
                 [$"Try \(($try | str substring 0..<120)\): exit ($t.exit_code)
 ($t.stdout | ansi strip | str substring 0..<2500)
 ($t.stderr | ansi strip | str substring 0..<1500)"] })
@@ -417,12 +445,21 @@ export def ai-code [
         $unproposed = if ($r.tools | any {|t| $t.function.name | str starts-with 'propose' }) { 0 } else { $unproposed + 1 }
         {task: $task, steps: $steps, dir: $root, contract: $"($c.metadata.name) v($c.metadata.version)", standards: ($standards | get source), model: $s.model, agents_md: $agents_md_included, req: $req, tools: $used} | to nuon | save -f $log
     }
-    if $answer == '' {
+    let finished = ($answer != '')
+    if not $finished {
+        # the budget is spent: one closing request without tools. A warning ahead of the end did not bring an answer (the
+        # last turns went on proposing), so the tools are taken away instead.
+        if not $quiet { print -e $"(ansi grey)── the turns are spent: closing answer(ansi reset)" }
+        $req = ($req | reject -o tools tool_choice | ai-req $s -r user $CLOSING)
+        let closing = (try { $req | ai-call $s --quiet --tag $"ai-code ($contract)" --thinking 1 | get -o content | default '' | str trim } catch {|e| print -e $"the closing request failed: ($e.msg)"; '' })
         let where = if $n > 0 { $" in step ($step + 1) of ($n)" } else { '' }
-        $answer = $"\(stopped($where) after ($max) turns without a final answer\)"
+        $answer = if $closing == '' or $closing =~ '<tool_call>|<function=' { $"\(stopped($where) after ($max) turns without a final answer\)" } else {
+            $"\(stopped($where) after ($max) turns; the closing answer, with every tool closed:\)\n\n($closing)" }
     }
+    let recurring = ($errors | compact | uniq --count | where count >= $RECURRING | sort-by count --reverse | rename error count)
+    if ($recurring | is-not-empty) and not $quiet { print -e $"(ansi yellow)recurring errors: ($recurring | each {|e| $'($e.count)x ($e.error)' } | str join ' | ')(ansi reset)" }
     let req_final = ($req | ai-req $s -r assistant $answer)
-    {task: $task, steps: $steps, dir: $root, contract: $"($c.metadata.name) v($c.metadata.version)", standards: ($standards | get source), model: $s.model, agents_md: $agents_md_included, req: $req_final, tools: $used} | to nuon | save -f $log
+    {task: $task, steps: $steps, dir: $root, contract: $"($c.metadata.name) v($c.metadata.version)", standards: ($standards | get source), model: $s.model, agents_md: $agents_md_included, finished: $finished, recurring_errors: $recurring, req: $req_final, tools: $used} | to nuon | save -f $log
     # the session's own proposals (its propose_* calls that were recorded)
     let proposals = ($used | where {|u| ($u.tool | str starts-with 'propose') and ($u.result | str starts-with 'Proposal recorded') }
         | get args.path | uniq | each {|p| {path: $p, proposed: $"($p).proposed", new: (not ($root | path join $p | path exists))} })
@@ -443,7 +480,7 @@ export def ai-code [
             }
         }
     }
-    {answer: $answer, proposals: $proposals, turns: $turn, tools: ($used | get tool | uniq --count | each {|x| $"($x.value) ($x.count)" } | str join ', '), log: $log}
+    {answer: $answer, finished: $finished, proposals: $proposals, turns: $turn, tools: ($used | get tool | uniq --count | each {|x| $"($x.value) ($x.count)" } | str join ', '), recurring_errors: $recurring, log: $log}
 }
 
 # The proposals in a project (the <path>.proposed files), each with its diff against the file.

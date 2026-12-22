@@ -35,8 +35,11 @@ output shapes, and edited files it could not read whole.
 
 - **It optimises the number it is given.** Told to reach zero losses, it did, and did not mention 53 false gains in the same
   summary.
-- **It does not report a broken environment.** It hunted for a way round a read-only database for two whole sessions.
-- **Large edits and long files** still run out of turns, sometimes with half the edit made.
+- **It does not report a broken environment while it has tools.** It hunted for a way round a read-only database for two whole
+  sessions. Asked for a closing answer with every tool closed, two of five replayed sessions named the fault unprompted.
+- **Sessions that ended without an answer: 229 of 521, and the loop caused much of it.** In the last two turns it closed everything
+  but the propose tools, so the last turn proposed and none was left to answer. It also told the model that a repeated call had
+  not changed when, in 172 of 310 cases, it had. Both fixed 2026-12-22; the effect on later sessions is not yet measured.
 - **Recurring slips:** pipelines inside list brackets, block-scoped `let`, regex escaping.
 - **Open-ended analysis** is its weakest work; the KJV "of" audit has failed twice.
 - **36% of its tool calls are file reads.** The code map was meant to bring that down. Measured on 2026-12-21, sessions with it read no fewer files before their first proposal (median 7, against 6.5).
