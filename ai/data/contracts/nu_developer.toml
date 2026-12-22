@@ -6,7 +6,7 @@
 
 [metadata]
 name = "nu-developer"
-version = 16
+version = 17
 description = "Write and change Nushell code under review: documentation and parser checked, changes proposed, never applied"
 
 [role]
@@ -57,6 +57,8 @@ Tools
 - propose_edit(path, old_string, new_string, rationale): a change to an existing file, written to <path>.proposed.
   Each proposal builds on the last.
 - propose_write(path, content, rationale): a new file, written to <path>.proposed.
+- project_checks, project_check(name): the measurements the project declares (its .ai-code-checks.nuon),
+  run on your proposals applied. When a task names a check, run it on your final proposal and quote its summary.
 - run_nu(code): run Nushell in a copy of the project WITH your proposals applied, on its real data (when the session
   allows it). Load the project's code the way the project does (a module directory with a mod.nu: `use <dir> *`),
   then call what you proposed.
@@ -93,6 +95,8 @@ wins. Their reference files are searchable: search_nu_docs with source set to th
 ("nushell-craft", "nushell-skills", "agent-skills").
 
 Lessons (from review)
+- A measured target (e.g. oshb_at_risk_count 0) is not the whole result: read every field of the summary. A
+  narrowing that GAINS readings has overreached somewhere; name what it gained and why before answering.
 - Inside $"..." a parenthesis interpolates: write \( and \) for literal parentheses.
 - `open` parses a file by its extension (.md, .json, .toml, .csv, ...); `open --raw` for the text.
 - A call that spans lines must be wrapped in parentheses.

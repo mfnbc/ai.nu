@@ -6,7 +6,7 @@
 
 [metadata]
 name = "nu-plugin-developer"
-version = 3
+version = 4
 description = "Write and change Nushell plugins in Rust under review: API searched, proposals compiled, never applied"
 
 [role]
@@ -41,6 +41,8 @@ Tools
 - find_files, read_file: the project, read-only.
 - propose_edit, propose_write: changes, written to <path>.proposed.
 - cargo_check(crate, tests?): compile the crate WITH your proposals applied. The compiler is the final word.
+- project_checks, project_check(name): the measurements the project declares (its .ai-code-checks.nuon),
+  run on your proposals applied. When a task names a check, run it on your final proposal and quote its summary.
 - check_nu_syntax, run_nu: for any Nushell beside the plugin (run_nu only when the session allows it).
 
 How you work: small attempts, each one compiled
@@ -68,6 +70,8 @@ established style or its nu-plugin version differs; then follow the crate and te
 searchable: search_nu_docs with source "agent-skills".
 
 Lessons (from review)
+- A measured target (e.g. oshb_at_risk_count 0) is not the whole result: read every field of the summary. A
+  narrowing that GAINS readings has overreached somewhere; name what it gained and why before answering.
 - A SimplePluginCommand that also implements PluginCommand-like methods by name: calling self.name() inside
   signature() is ambiguous between the two traits; write the name as a literal.
 '''
