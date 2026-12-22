@@ -39,7 +39,7 @@ output shapes, and edited files it could not read whole.
 - **Large edits and long files** still run out of turns, sometimes with half the edit made.
 - **Recurring slips:** pipelines inside list brackets, block-scoped `let`, regex escaping.
 - **Open-ended analysis** is its weakest work; the KJV "of" audit has failed twice.
-- **36% of its tool calls are file reads.** The code map should bring that down; nobody has measured whether it has.
+- **36% of its tool calls are file reads.** The code map was meant to bring that down. Measured on 2026-12-21, sessions with it read no fewer files before their first proposal (median 7, against 6.5).
 
 ## The coach's own failures
 
@@ -60,8 +60,9 @@ whole corpus catches both kinds.
 
 What exists now that would not otherwise:
 
-- **Checks strong enough to trust a weaker author.** The characterization probes, the lattice fingerprint, the order test, the
-  layer map and the lint were built because its work had to be proved. They catch the coach's errors just as well,
+- **Checks strong enough to trust a weaker author.** The characterization probes, the
+  layer map, the lint and the fingerprint comparison it runs itself came with this work. (The fingerprint and the gold set
+  are older, 2026-11-18; the order test came from a remark of the project lead.) They catch the coach's errors just as well,
   and have, repeatedly.
 - **A codebase that explains itself,** because its reader could not hold it all in mind: small modules, one purpose each, a
   map generated from the code.
@@ -77,9 +78,10 @@ The best return is the second-order one: what was built so that Qwen could work 
 - **Server time:** about 79 hours, summed over sessions. Some overlapped, and two broken timings are left out.
 - **Code:** 166 of biblexicon's 248 commits in the period name the model. That includes its failures, not only code it wrote.
 - **Rounds:** easy work took one, ordinary work two or three, the worst eleven.
-- **Not recorded:** the reviewing model's tokens, the electricity, and the user's time. The reviewing cost is real and probably
-  the largest: every proposal was read, run and measured by the more expensive model. No claim that this was
-  cheaper overall can be made from these logs.
+- **The coach's tokens** (first written here as "not recorded"; they are in the transcripts): 2.92 million output tokens for
+  2026-12-11 to 22, of which at least 35% went on briefing, reviewing and repairing. For small changes that is probably more than
+  the coach would have spent writing them alone.
+- **Not recorded:** the electricity and the user's time. Nothing here shows the arrangement was cheaper overall.
 
 Next to measure: rounds per accepted change, and the reviewer's tokens per change. Those two would show whether the
 arrangement is getting better or only busier.
