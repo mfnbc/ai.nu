@@ -23,7 +23,9 @@ export def proposal-scratch [dir: path, use: string] {
             let d = ($parts | first)
             let target = ($dir | path join ($parts | last))
             let at = ($scratch | path join $d)
-            if ($target | path exists) and not ($at | path exists) { mkdir ($at | path dirname); ^ln -s $target $at }
+            # a link already there is replaced: it may point at an older target, or at nothing (`path exists` is false for
+            # a dangling link, yet ln refuses its name); a real file or directory of the copy is left alone
+            if ($target | path exists) and ($at | path type) in [null symlink] { mkdir ($at | path dirname); ^ln -sfn $target $at }
         }
     }
     let props = (cd $dir; glob '**/*.proposed' --exclude [**/target/** **/.git/**])
