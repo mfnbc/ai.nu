@@ -27,12 +27,16 @@ export def nu-check [code: string, --near: string] {
     let defs_in = {|text: string| $text | parse --regex '(?m)^\s*(?:export\s+)?def\s+(?:--\w+\s+)*[\x27"]?([^\s\x27"\[]+)' | get capture0 }
     let defined = if $near == null { [] } else {
         let texts = ([$near $"($near).proposed"] | where {|f| $f | path exists } | each {|f| open --raw $f })
-        # the commands the file imports: `use ./m.nu [a b]` names them, `use ./m.nu *` takes every def of m.nu
-        let uses = ($texts | each {|t| $t | parse --regex '(?m)^\s*(?:export\s+)?use\s+(?<m>\S+)\s+(?<what>\[[^\]]*\]|\*)' } | flatten)
+        # the commands the file imports: `use ./m.nu [a b]` and `use ./m.nu name` name them, `use ./m.nu *` takes every def of m.nu
+        let uses = ($texts | each {|t| $t | parse --regex '(?m)^\s*(?:export\s+)?use\s+(?<m>\S+)\s+(?<what>\[[^\]]*\]|\*|\S+)' } | flatten)
         let imported = ($uses | each {|u|
-            if $u.what == '*' {
+            let bare = (not ($u.what | str starts-with '['))
+            if $u.what == '*' or $bare {
                 let f = ($near | path dirname | path join ($u.m | str trim -c '"' | str trim -c "'"))
-                let f = (if ($f | path type) == file { $f } else if ($"($f).nu" | path exists) { $"($f).nu" } else if ($f | path join mod.nu | path exists) { $f | path join mod.nu } else { '' })
+                # `use file name` imports one command from that file, not a package's mod.nu
+                let f = if $bare {
+                    if ($f | path type) == file { $f } else if ($"($f).nu" | path exists) { $"($f).nu" } else { '' }
+                } else if ($f | path type) == file { $f } else if ($"($f).nu" | path exists) { $"($f).nu" } else if ($f | path join mod.nu | path exists) { $f | path join mod.nu } else { '' }
                 if $f == '' { [] } else { do $defs_in (open --raw $f) }
             } else { $u.what | str trim -c '[' | str trim -c ']' | split row -r '\s+' | where {|x| $x != '' } | each {|x| $x | str trim -c '"' } }
         } | flatten)
@@ -67,6 +71,19 @@ export def nu-check [code: string, --near: string] {
 }
 
 def ok-path [p: string] { let a = (inside $p); if $a == null { error make {msg: $"($p) is outside the working directory"} }; $a }
+
+# Record a proposal in the session's list file ($nu.cache-dir/ai-code/sessions/<session>.txt, one project-relative
+# path per line, no duplicates), so the scratch copy lays over exactly this session's proposals. With no
+# AI_CODE_SESSION there is no list: the copy takes every <path>.proposed in the project.
+def session-note [rel: string] {
+    let session = ($env.AI_CODE_SESSION? | default '')
+    if $session == '' { return }
+    let dir = ($nu.cache-dir | path join ai-code sessions)
+    mkdir $dir
+    let list = ($dir | path join $"($session).txt")
+    let lines = (if ($list | path exists) { open --raw $list | lines } else { [] })
+    if $rel not-in $lines { $lines | append $rel | str join (char newline) | save -f --raw $list }
+}
 
 export-env {
     ai-config-env-tools search_nu_docs {
@@ -169,6 +186,7 @@ export-env {
             if $n == 0 and ($src | str contains $x.new_string) { return "Already applied: the new text is in the proposal. Do not propose it again." }
             if $n != 1 { return $"old_string occurs ($n) times in ($x.path); it must occur exactly once. Add surrounding lines." }
             $src | str replace $x.old_string $x.new_string | save -f --raw $prop
+            session-note ($x.path | str replace -r '(\.proposed)+$' '')
             $"Proposal recorded for ($x.path) \(($x.rationale)\). Do not propose the same change again."
         }
     }
@@ -186,6 +204,7 @@ export-env {
             if ($a | path exists) { return $"($x.path) exists; use propose_edit." }
             mkdir ($a | path dirname)
             $x.content | save -f --raw $"($a).proposed"
+            session-note ($x.path | str replace -r '(\.proposed)+$' '')
             $"Proposal recorded: ($x.path) \(($x.rationale)\)."
         }
     }

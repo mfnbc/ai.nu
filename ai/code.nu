@@ -231,6 +231,7 @@ export def ai-code [
     --try: string                # Nushell run in the scratch copy (the proposals applied) after every turn that proposes;
                                  # its output goes back to the model with the parse checks (needs --allow-run)
     --resume: path               # a saved session (its log) to continue
+    --pending                    # also start from the proposals already waiting in the project (their paths are written to the session's list at the start); for a second round on the same change
     --no-agents-md               # do not include the project's AGENTS.md in the system prompt
     --quiet(-q)
 ] {
@@ -246,6 +247,19 @@ export def ai-code [
     $env.AI_CODE_ALLOW_RUN = $allow_run
     $env.AI_CODE_CORPUS = ($c.action.corpus? | default 'nushell')
     let start = (date now)
+    # this session's own scratch copy and proposal list (ai-code/sessions/<session>.txt): the copy lays over only the
+    # listed proposals, so two sessions at once no longer see each other's; removed when the session ends
+    let session = $"($start | format date '%Y%m%d-%H%M%S')-(random chars --length 4 | str lowercase)"
+    $env.AI_CODE_SESSION = $session
+    let session_list = ($nu.cache-dir | path join ai-code sessions $"($session).txt")
+    if $pending {
+        # a second round on the same change: the proposals already waiting in the project are this session's to start from
+        cd $root
+        let waiting = (glob '**/*.proposed' --exclude [**/target/** **/target-review/** **/.git/**]
+            | each {|p| $p | path relative-to $root | str replace -r '\.proposed$' '' } | sort)
+        mkdir ($session_list | path dirname)
+        $waiting | str join (char newline) | save -f --raw $session_list
+    }
 
     # the opening: the task, the project's place, the files asked for
     let shown = ($files | each {|f| let p = ($root | path join $f)
@@ -408,6 +422,22 @@ export def ai-code [
     let proposals = ($used | where {|u| ($u.tool | str starts-with 'propose') and ($u.result | str starts-with 'Proposal recorded') }
         | get args.path | uniq | each {|p| {path: $p, proposed: $"($p).proposed", new: (not ($root | path join $p | path exists))} })
     let answer = if $n > 1 { $answers | enumerate | each {|a| $"Step ($a.index + 1): ($a.item)" } | append (if ($answers | length) < $n { [$answer] } else { [] }) | str join "\n\n" } else { $answer }
+    # remove this session's list file and scratch copy (the comment above promised it)
+    if ($session_list | path exists) { rm -f $session_list }
+    if $session != '' {
+        let ai_code_dir = ($nu.cache-dir | path join ai-code)
+        let project_hash = ($root | hash sha256 | str substring 0..<10)
+        let project_name = ($root | path basename)
+        # the scratch copy lives under ai-code/<use>/<project>-<hash>/<session>; try both common kinds
+        for kind in [run check] {
+            let copy_base = ($ai_code_dir | path join $kind $"($project_name)-($project_hash)")
+            let session_dir = ($copy_base | path join $session)
+            if ($session_dir | path exists) {
+                # the copy may contain symlinks to real data; rm -rf does not follow them, never delete through a link
+                ^rm -rf -- $session_dir
+            }
+        }
+    }
     {answer: $answer, proposals: $proposals, turns: $turn, tools: ($used | get tool | uniq --count | each {|x| $"($x.value) ($x.count)" } | str join ', '), log: $log}
 }
 
