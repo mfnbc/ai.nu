@@ -8,6 +8,23 @@
 # the project's .ai-code-ignore lists (rsync exclude patterns, one per line: data directories, scratch); the code
 # reaches those by absolute path, or, listed in the project's .ai-code-link, through a link in the copy.
 
+# Make the directories of `rel` in the copy its own. Where one of them is a link to real data, the link is opened: a real
+# directory takes its place, holding a link to each of the target's entries. So a proposal under a linked directory lands
+# in the copy, and everything beside it is still read through the links.
+def own-path [scratch: path, rel: string] {
+    let parts = ($rel | path dirname | path split | where {|x| $x not-in ['' '.'] })
+    for n in 1..<(($parts | length) + 1) {
+        let at = ($scratch | path join ...($parts | first $n))
+        if ($at | path type) == symlink {
+            let target = (^readlink -f $at | str trim)
+            ^rm -- $at
+            mkdir $at
+            ls -a $target | get name | each {|e| ^ln -s $e ($at | path join ($e | path basename)) } | ignore
+        }
+    }
+    mkdir ($scratch | path join $rel | path dirname)
+}
+
 # The scratch copy of `dir` for `use` (a kind: run, check), brought up to date. Returns {path, proposals}.
 export def proposal-scratch [dir: path, use: string] {
     let name = ($dir | path basename)
@@ -48,8 +65,9 @@ export def proposal-scratch [dir: path, use: string] {
     }
     for p in $props {
         let rel = ($p | path relative-to $dir | str replace -r '\.proposed$' '')
-        mkdir ($scratch | path join $rel | path dirname)
-        cp -f $p ($scratch | path join $rel)
+        own-path $scratch $rel
+        # the file itself may be a link by now: replaced, never written through
+        ^cp --remove-destination -- $p ($scratch | path join $rel)
     }
     {path: $scratch, proposals: ($props | length)}
 }
