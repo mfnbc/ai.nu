@@ -1,7 +1,8 @@
 # Tools for Rust work under review (Nushell plugins): the compiler's verdict on the proposals without applying them.
 # cargo_check copies the working directory to a scratch directory, lays every <path>.proposed over its file, and runs cargo check
-# (or cargo test, when the session allows running code) there. The build shares the crate's own target directory,
-# so dependencies stay compiled; check and test builds never touch the release binaries a shell has registered.
+# (or cargo test, when the session allows running code) there. The build has a target directory of its own beside the
+# crate's (target-review): sharing target/ left the proposals' build there, newer than the committed sources, so a
+# later cargo test in the real crate reused it; its own stays incremental across sessions.
 use ../../config.nu *
 use scratch.nu proposal-scratch
 
@@ -28,7 +29,7 @@ export-env {
             let sc = (proposal-scratch $root check)
             let scratch = ($sc.path | path join ($dir | path relative-to $root))
             let cmd = if $tests { [test --message-format short] } else { [check --all-targets --message-format short] }
-            let r = (with-env {CARGO_TARGET_DIR: ($dir | path join target)} { do { cd $scratch; ^timeout 900 cargo ...$cmd } | complete })
+            let r = (with-env {CARGO_TARGET_DIR: ($dir | path join target-review)} { do { cd $scratch; ^timeout 900 cargo ...$cmd } | complete })
             # the diagnostics (cargo writes them to stderr), without the progress lines
             let diag = ($r.stderr | ansi strip | lines | where {|l| not ($l =~ '^\s*(Compiling|Checking|Finished|Running|Blocking|Updating|Locking|Downloaded|Downloading)\b') }
                 | str join "\n" | str trim)
