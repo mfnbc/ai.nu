@@ -124,7 +124,7 @@ export def ai-work [
         if $r.error? != null {
             # the server or the set-up, not the card: no round, and no further card
             let status = (ai-board-card $id --dir $root).status
-            if $status == doing { ai-board-return $id $"the session failed: ($r.error)" --by $card.by --no-round --dir $root }
+            if $status == doing { ai-board-return $id $"the session broke off \(the server or the set-up, not the card): ($r.error)" --by $card.by --no-round --dir $root }
             $rows ++= [{card: $id, title: $card.title, outcome: 'session failed: stopped', check: '', proposals: [], turns: 0, log: ''}]
             break
         }
