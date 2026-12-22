@@ -14,11 +14,14 @@ export def proposal-scratch [dir: path, use: string] {
     ^rsync -a --delete --delete-excluded --max-size=64M --exclude target --exclude .git --exclude '*.proposed' ...$extra $"($dir)/" $"($scratch)/"
     # the directories the code reads its data from (the project's .ai-code-link, one per line, # for comments), linked into
     # the copy so the code runs on real data; what is written through a link reaches the real files, so code under test
-    # takes its output paths as flags
+    # takes its output paths as flags. A line `name = target` links `name` in the copy to `target` (both relative to the
+    # project): a read-only copy of a database can stand in for the live one.
     let link = ($dir | path join .ai-code-link)
     if ($link | path exists) {
-        for d in (open --raw $link | lines | each {|l| $l | str trim } | where {|l| $l != '' and not ($l | str starts-with '#') } | each {|l| $l | str trim -c '/' }) {
-            let target = ($dir | path join $d)
+        for l in (open --raw $link | lines | each {|l| $l | str trim } | where {|l| $l != '' and not ($l | str starts-with '#') }) {
+            let parts = ($l | split row '=' | each {|p| $p | str trim | str trim -c '/' })
+            let d = ($parts | first)
+            let target = ($dir | path join ($parts | last))
             let at = ($scratch | path join $d)
             if ($target | path exists) and not ($at | path exists) { mkdir ($at | path dirname); ^ln -s $target $at }
         }
