@@ -39,6 +39,22 @@ def use-list [what: string] {
     $what | str trim -c '[' | str trim -c ']' | split row -r '[\s,]+' | where {|x| $x != '' } | each {|x| $x | str trim -c '"' }
 }
 
+# The letters of the Arabic block (U+0600..U+06FF) that stand in `new` and nowhere in `old`: a Hebrew letter sent as
+# its Arabic look-alike (lamed U+05DC as U+0644, vav U+05D5 as U+0648) compiles and never matches, so the proposal tools
+# refuse it. The range is the regex class \x{0600}-\x{06FF}, never the letters themselves. A file that already holds
+# such letters (Arabic data) passes them on: they stand in `old` too.
+export def stray-letters [old: string, new: string]: nothing -> list<string> {
+    let new_letters = ($new | parse --regex '(?<c>[\x{0600}-\x{06FF}])' | get c | uniq)
+    let old_letters = ($old | parse --regex '(?<c>[\x{0600}-\x{06FF}])' | get c)
+    $new_letters | where {|c| $c not-in $old_letters }
+}
+
+# The refusal for stray letters: names each letter's code point (U+0644) and says a Hebrew letter was probably meant.
+def stray-refusal [stray: list<string>] {
+    let named = (0x600..0x6FF | where {|i| (char --integer $i) in $stray } | each {|i| $i | format number | get upperhex | str replace '0x' 'U+0' } | str join ', ')
+    $"Refused: ($named) \(an Arabic letter, U+0600..U+06FF\) stands in the text and nowhere in the file. A Hebrew letter was probably meant \(lamed U+05DC, vav U+05D5\); an Arabic look-alike compiles and never matches. Nothing was saved."
+}
+
 # The commands a module file makes available: those it exports, and those it re-exports from other files.
 def module-exports [f: string, --depth: int = 4] {
     if $f == '' or $depth == 0 { return [] }
@@ -232,8 +248,15 @@ export-env {
             let base = if ($prop | path exists) { $prop } else if ($a | path exists) { $a } else { return $"No file ($x.path); use propose_write for a new file." }
             let src = (open --raw $base)
             let n = ($src | split row $x.old_string | length | $in - 1)
+            # an insertion keeps its anchor inside new_string, so sending it again would paste it again: refuse it
+            if ($n > 0 and ($src | str contains $x.new_string) and ($x.new_string | str contains $x.old_string)) {
+                return "Already applied: the new text is in the proposal. Do not propose it again."
+            }
             if $n == 0 and ($src | str contains $x.new_string) { return "Already applied: the new text is in the proposal. Do not propose it again." }
             if $n != 1 { return $"old_string occurs ($n) times in ($x.path); it must occur exactly once. Add surrounding lines." }
+            # a Hebrew letter sent as its Arabic look-alike compiles and never matches: refuse it, naming the code point
+            let stray = (stray-letters $src $x.new_string)
+            if ($stray | is-not-empty) { return (stray-refusal $stray) }
             $src | str replace $x.old_string $x.new_string | save -f --raw $prop
             session-note ($x.path | str replace -r '(\.proposed)+$' '')
             $"Proposal recorded for ($x.path) \(($x.rationale)\). Do not propose the same change again."
@@ -251,6 +274,12 @@ export-env {
         handler: {|x, ctx|
             let a = (ok-path ($x.path | str replace -r '(\.proposed)+$' ''))
             if ($a | path exists) { return $"($x.path) exists; use propose_edit." }
+            # a Hebrew letter sent as its Arabic look-alike compiles and never matches: refuse it in source files
+            let ext = ($x.path | path parse | get extension? | default '')
+            if $ext in ['nu' 'rs'] {
+                let stray = (stray-letters '' $x.content)
+                if ($stray | is-not-empty) { return (stray-refusal $stray) }
+            }
             mkdir ($a | path dirname)
             $x.content | save -f --raw $"($a).proposed"
             session-note ($x.path | str replace -r '(\.proposed)+$' '')
