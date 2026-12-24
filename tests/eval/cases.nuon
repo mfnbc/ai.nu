@@ -1,0 +1,200 @@
+[
+  {
+    id: "ai-T001",
+    contract: nu-developer,
+    repo: ".",
+    commit: "fe2383b25f",
+    fix: "ebe3983",
+    body: "A card names its contract
+
+A card for Rust work needs the contract nu-plugin-developer, but `ai-work -c` sets one contract for the whole run, so Rust and Nushell cards cannot share a board.
+
+Add a field `contract` to the card (ai/board.nu: front matter, `ai-board-add --contract`, default ''). In ai/work.nu, a card's contract, when it has one, is used in place of --contract. Cards already written, without the field, must still read. Extend tests/board.nu (the field survives add, show and a status change; an old card without it reads as '') and tests/work.nu (the stand-in session records which contract it was given). Update the command's comment and the README's section on the board.",
+    files: [
+      "ai/board.nu",
+      "ai/work.nu",
+      "tests/board.nu",
+      "tests/work.nu"
+    ],
+    check: "^nu tests/board.nu; ^nu tests/work.nu; let r = (^nu -c \"use ai *; let d = (mktemp -d); cd $d; ai-board-add 'a' b --contract nu-plugin-developer; ai-board-add 'c' d; print (ai-board --full | get contract | to json -r); rm -r $d\" | complete); if ($r.stdout | lines | last 1) != ['[\"nu-plugin-developer\",\"\"]'] { error make {msg: $'a card does not keep its contract: ($r.stdout) ($r.stderr)'} }",
+    fails_with: "doesn't have flag `contract`"
+  },
+  {
+    id: "ai-T002",
+    contract: nu-developer,
+    repo: ".",
+    commit: "781c8f2c6f",
+    fix: "a36bdfe",
+    body: "The proposal tools refuse a letter from another script, and an insertion sent twice
+
+Two faults that reached review several times from propose_edit and propose_write (ai/data/tools/nushell.nu, about lines 217 to 265).
+
+1. A Hebrew letter came out as its Arabic look-alike (U+05DC lamed as U+0644, U+05D5 vav as U+0648). The code compiles and never matches.
+2. The same insertion was applied three times. propose_edit says 'Already applied' only when old_string no longer occurs. An insertion keeps old_string (the anchor line) inside new_string, so sending it again pastes it again.
+
+Wanted:
+- An exported helper `stray-letters [old: string, new: string]` in ai/data/tools/nushell.nu (or a small module beside it, if this file cannot export one), which returns the list of letters U+0600 to U+06FF that stand in new and do not stand anywhere in old. Use the regex class \\x{0600}-\\x{06FF}, never the letters themselves.
+- propose_edit, before saving: when stray-letters of the present text and new_string is not empty, return a refusal that names each letter's code point and says that a Hebrew letter was probably meant; save nothing. A file that already holds such letters (Arabic data) may be edited with the same ones.
+- propose_write: the same, with an empty old text, but only for .nu and .rs files.
+- propose_edit: when the present text already contains new_string and new_string contains old_string, return the 'Already applied' message and save nothing, whatever the number of old_string.
+
+Add tests/proposals.nu in the way of tests/scratch.nu, which shows how a tool's handler is called on a temporary directory: a refused look-alike, a normal Hebrew edit that passes, an insertion sent twice that lands once. End it with a line that says how many passed. Leave everything else in the tools alone.",
+    files: [
+      "ai/data/tools/nushell.nu",
+      "tests/proposals.nu"
+    ],
+    check: "$env.AI_TOOLS = {}; use ai/data/tools/nushell.nu; let d = (mktemp -d); $env.AI_CODE_DIR = $d; $env.AI_CODE_SESSION = ''; 'anchor' | save ($d | path join a.nu); let edit = ($env.AI_TOOLS | get propose_edit.handler); let write = ($env.AI_TOOLS | get propose_write.handler); let odd = (char -u '0644'); let r = (do $edit {path: a.nu, old_string: anchor, new_string: $odd, rationale: x} {}); if ($d | path join a.nu.proposed | path exists) or $r !~ '(?i)0644' { error make {msg: $'propose_edit takes a look-alike letter: ($r)'} }; let r = (do $write {path: b.nu, content: $odd, rationale: x} {}); if ($d | path join b.nu.proposed | path exists) { error make {msg: 'propose_write takes a look-alike letter in a .nu file'} }; do $write {path: c.txt, content: $odd, rationale: x} {}; if not ($d | path join c.txt.proposed | path exists) { error make {msg: 'propose_write refuses Arabic in a .txt file'} }; let twice = {path: a.nu, old_string: anchor, new_string: \"anchor\\nnew\", rationale: x}; do $edit $twice {}; let r = (do $edit $twice {}); if $r !~ 'Already applied' or (open --raw ($d | path join a.nu.proposed) | lines | length) != 2 { error make {msg: $'an insertion sent twice lands twice: ($r)'} }; rm -r $d; let t = (^nu tests/proposals.nu | complete); if $t.exit_code != 0 or $t.stdout !~ 'passed' { error make {msg: 'tests/proposals.nu does not pass'} }; let s = (^nu tests/scratch.nu | complete); if $s.exit_code != 0 { error make {msg: 'tests/scratch.nu broke'} }",
+    fails_with: "propose_edit takes a look-alike letter"
+  },
+  {
+    id: "bib-T013",
+    contract: nu-developer,
+    repo: ~/prj/biblexicon_builder,
+    commit: "eb414a6241",
+    fix: "244e9b2b",
+    body: "Lint: a letter of another script in the code
+
+A Rust row compared a letter with ل (U+0644, the ARABIC lam) where ל (U+05DC, the Hebrew lamed) was meant. The row could never fire, it compiled, and its tests passed. `lex-lint` (biblexicon/audit/lint.nu) should find this.
+
+Wanted: a new finding kind `foreign_letter` in `lex-lint`, one row per file and letter: `module` (path as the other kinds write it), `kind`, `name` (the code point as U+0644), `line` (the first line it stands on). It looks for Arabic letters, U+0600 to U+06FF, in every .nu file under biblexicon/ and every .rs file under nu_plugin_biblexicon/src/. See how the `oversized` kind near line 160 walks both kinds of file and add to that walk; do not read the files a second time. Use a regex character class with \\x{0600}-\\x{06FF}, never the letters themselves, or the lint finds itself.
+
+Today the code holds none, so `lex-lint` must stay empty. To see it work, make a file with one such letter in your sandbox copy (biblexicon/zz_probe.nu, built with `char -u '0644'`), run lex-lint, and leave that file out of your proposal. Say in the hand-in what it printed.",
+    files: [
+      "biblexicon/audit/lint.nu"
+    ],
+    check: "use biblexicon *; let p = 'biblexicon/zz_probe.nu'; $\"# (char -u '0644')\\n\" | save -f $p; let r = (lex-lint | where kind == 'foreign_letter'); rm $p; print $r; if ($r | length) != 1 or $r.0.name != 'U+0644' { error make {msg: 'not one row, for the probe: the lint does not see it, or sees letters elsewhere'} }",
+    fails_with: "not one row"
+  },
+  {
+    id: "bib-T041",
+    contract: nu-developer,
+    repo: ~/prj/biblexicon_builder,
+    commit: "40a9c4ec6a",
+    fix: "f8ae1055",
+    body: "Cities, houses, fathers, mouth: the irregular nouns
+
+GKC §96 lists nouns whose plural or suffixed forms do not come from their dictionary form by any rule: ערים 'cities' from עיר, בתים 'houses' from בית. By the rule of endings they now find ער 'adversary' and בת 'daughter'.
+
+In biblexicon/glosses.nu, beside `IRREGULAR_ROOTS`, a table `IRREGULAR_NOUNS` of {noun, forms, opens, ground}, medial letters throughout:
+- עיר: ערימ ערי עריכ עריכמ עריהמ עריהנ עריו עריה ערינו
+- בית: בתימ בתיכ בתיכמ בתיהמ בתיו בתיה בתינו
+- בית, opens A: בתי (בָּתֵּי 'houses of'; בִּתִּי is 'my daughter' and must stay so)
+- אב: אבותמ אבתמ אבותי אבתי אבותיכ אבתיכ אבותיכמ אבתיכמ אבותינו אבתינו אבותיו אבתיו אבותיהמ אבתיהמ
+- פה: פי פיכ פיו פיה פיהו פינו פיכמ פיהמ
+- נשימ (the table's own key for 'women'): נשי
+`opens` is '' or the first letter the word's `frame` must begin with; ground names GKC §96.
+In `gloss-of`, `irregular` for $cls == 'noun' is the `noun` of the rows whose forms hold $w.behind and whose `opens` begins $w.frame (`get -o`, default ''); for a verb it stays as it is, and for a noun IRREGULAR_ROOTS (verbs) no longer speaks. The rest (irregular first in `keys` and in tier1) needs no change.
+
+Measured with this rule on 12,144 nouns of Genesis, Exodus and Samuel: about 87 more on their headword, none lost.",
+    files: [
+      "biblexicon/glosses.nu"
+    ],
+    check: "use biblexicon/glosses.nu [gloss-tables gloss-of]; let t = (gloss-tables); let g = {|b, f| gloss-of {behind: $b, letters: $b, noun_keys: [], ending_keys: [], lexemes: [], frame: $f} noun '*' $t | get -o key | default '' }; for x in [[b f k]; [ערימ AI- עיר] [בתימ AI- בית] [בתי AE- בית] [אבתיכמ AOEE- אב] [פי I- פה] [נשי E- נשימ]] { let k = (do $g $x.b $x.f); if $k != $x.k { error make {msg: $'($x.b) gives ($k), not ($x.k)'} } }; if (do $g בתי II-) == 'בית' { error make {msg: 'my daughter reads as house'} }",
+    fails_with: "gives , not עיר"
+  },
+  {
+    id: "bib-T043",
+    contract: nu-developer,
+    repo: ~/prj/biblexicon_builder,
+    commit: "3863e0550e",
+    fix: "558820ac",
+    body: "A Psalm of David: the KJV's psalm titles are read as verse 0
+
+The Hebrew text counts a psalm's title as (part of) its first verse or two; the KJV prints it on a line of its own, `\\\\d ...`, with the same word tags as a verse. `usfm-verses` skips those lines, so no name in a title is confirmed and לדוד prints 'to beloved'. TAHOT already numbers the titles as English verse 0 with the Hebrew place: `Psa.3.0(3.1)`, so `build-tahot-map` holds the keys PSA.3.0.
+
+1. biblexicon/witness.nu, `usfm-verses`: a switch `--titles`. With it a line `\\\\d ` followed by text gives a row like a verse's, with verse 0 of the current chapter, through the same parsing (put the shared part in one small def, do not copy it). Without it the result is what it is now: the other readers do not change.
+2. biblexicon/library_kjv.nu: `lex-library-kjv` reads with `--titles`; `map-kjv-to-heb` no longer returns [] for every verse 0: it looks verse 0 up in the TAHOT map like any other, and only where the map has no such key it gives [] (never the offset guess: there is no Hebrew verse 0). Update the two comments that speak of the titles.
+
+Known: 116 title lines in the Psalms file, David tagged H1732 in them 75 times; 2,461 verses there without the switch.
+Do not run `lex-library-kjv` (it writes the library); I run it in review.",
+    files: [
+      "biblexicon/witness.nu",
+      "biblexicon/library_kjv.nu"
+    ],
+    check: "use biblexicon/witness.nu [usfm-verses]; let p = (glob library/raw/kjv/usfm/*PSA*.usfm | get 0); let a = (usfm-verses $p); if ($a | length) != 2461 or ($a | where verse == 0 | is-not-empty) { error make {msg: $'without the switch: ($a | length) rows'} }; let b = (usfm-verses $p --titles); let z = ($b | where verse == 0); if ($z | length) != 116 { error make {msg: $'titles: ($z | length), not 116'} }; let d = ($z | get tokens | flatten | where {|t| $t.strong? == 'H1732' } | length); if $d != 75 { error make {msg: $'David in the titles: ($d), not 75'} }; if ($b | where verse != 0) != $a { error make {msg: 'the verses changed'} }; if (open --raw biblexicon/library_kjv.nu) !~ '--titles' { error make {msg: 'library_kjv.nu does not read the titles'} }; source biblexicon/library_kjv.nu; let m = {'PSA.3.0': [{heb: '3.1'}]}; let got = [(map-kjv-to-heb 'PSA.3.0' $m) (map-kjv-to-heb 'PSA.9.0' $m)]; if $got != [['14:3:1'] []] { error make {msg: $'map-kjv-to-heb: ($got | to nuon)'} }",
+    fails_with: "doesn't have flag `titles`",
+    data: [
+      "library/raw/kjv/usfm/*PSA*.usfm"
+    ]
+  },
+  {
+    id: "bib-T031",
+    contract: nu-plugin-developer,
+    repo: ~/prj/biblexicon_builder,
+    commit: "51e224b91b",
+    fix: "3ecafc8e",
+    body: "Transliteration: shin and sin the right way round
+
+nu_plugin_biblexicon/src/hebrew.rs, `translit_iso` (and the ascii one above it, about line 340, same fault).
+1. SHIN_DOT (U+05C1) must give š (ascii sh), SIN_DOT (U+05C2) ś (ascii s). Today they are swapped.
+2. The dot is looked for only right after the letter. In NFD a vowel and a dagesh stand BEFORE the dot (שָׂ is ש, qamats, sin dot), so a pointed sin falls to the default. Look through all the combining marks that follow the letter, up to the next letter. The same scan must find dagesh and rafe after a vowel.
+3. ח is ḥ (U+1E25) in ISO 259, not ĥ (U+0125).
+A ש with no dot stays š. Nothing else in the output changes.
+Write one helper that returns the marks after a letter, used by both functions; put the tests beside the existing ones of hebrew.rs, name them translit_*.
+
+Known answers for translit_iso, given pointed: שָׂרָה śrh; יִשְׂרָאֵל yśrʾl; עֵשָׂו ʿśw; רֹאשׁ rʾš; שֵׁם šm; שְׁבָא šbʾ; יִצְחָק yṣḥq; נֹחַ nḥ.
+
+Then report, changing nothing: which code COMPARES an iso259 string with letters (mark_overrides.rs Cue::Iso, analyze.rs, cluster.rs, lattice), and whether any of those comparisons holds ś, š, ĥ or a letter whose dagesh now is seen (b/v, k/kh, p/f). The stored column attestation.iso259 keeps the old letters until it is rebuilt.",
+    files: [
+      "nu_plugin_biblexicon/src/hebrew.rs"
+    ],
+    check: "cd nu_plugin_biblexicon; let r = (cargo test --release translit_ | complete); if $r.exit_code != 0 { error make {msg: ($r.stdout | lines | last 15 | str join ' ')} }; if ($r.stdout | parse -r '(\\d+) passed' | get capture0 | into int | math sum) < 2 { error make {msg: 'no translit_ tests'} }; let s = (open --raw src/hebrew.rs); for w in ['śrh' 'yśrʾl' 'ʿśw' 'rʾš' 'yṣḥq'] { if not ($s | str contains $w) { error make {msg: $'no test for ($w)'} } }",
+    fails_with: "no translit_ tests|no test for",
+    crate: nu_plugin_biblexicon
+  },
+  {
+    id: "bib-T035",
+    contract: nu-plugin-developer,
+    repo: ~/prj/biblexicon_builder,
+    commit: "d3f3edb293",
+    fix: "f001a204",
+    body: "vowel-frame --exact: the vowels themselves, and the dagesh
+
+`biblexicon vowel-frame` (nu_plugin_biblexicon/src/commands/ladder_read.rs, `vowel_frame` and `VowelFrameCommand`) folds qamets with patah and tsere with segol. To tell a weak root by its vowels they must stay apart: וַיָּשָׁב 'he returned' has qamets where וַיַּעַל 'he went up' has patah.
+
+Add a switch `--exact`. Same walk over the letters, same folding of vowel letters (וֹ, וּ, י after i or e) into the letter before, other signs:
+  a patah, A qamets, e segol, E tsere, I hiriq, O holem or qamets qatan, U qibbuts or shureq, r shewa or hataf, - none
+and ':' after the sign of a letter that has a dagesh (U+05BC; never the shureq's dot, whose letter is folded).
+
+Without the switch the output does not change by one character: `vowel_frame` keeps its signature and its result; other code and stored files rest on it. Share the walk between the two (one function taking the sign table), do not copy it.
+
+Expected with --exact:
+  וַיֵּ֣שֶׁב  aE:e-     וַיָּ֤שָׁב  aA:A-     וַיַּ֥עַל  aa:a-     וַיִּגַּ֣שׁ  aI:a:-     וַיָּקֻ֥מוּ  aA:UU
+Add a unit test `vowel_frame_exact_keeps_quality_and_dagesh` with these five and, for the same five, the unchanged plain frames AEE-, AAA-, AAA-, AIA-, AAUU.",
+    files: [
+      "nu_plugin_biblexicon/src/commands/ladder_read.rs"
+    ],
+    check: "cd nu_plugin_biblexicon; let r = (^cargo test --release vowel_frame_exact_keeps_quality_and_dagesh | complete); if $r.exit_code != 0 or $r.stdout !~ '1 passed' { error make {msg: ($r.stdout + $r.stderr | str substring (-600)..)} }",
+    fails_with: "0 passed",
+    crate: nu_plugin_biblexicon
+  },
+  {
+    id: "bib-T046",
+    contract: nu-plugin-developer,
+    repo: ~/prj/biblexicon_builder,
+    commit: "776cd7475a",
+    fix: "e0e5781d",
+    body: "From: the vowel behind מֵ that only a prefix leaves
+
+מִן before a guttural or ר is מֵ (GKC §102b). `proclitic_min` cuts it, but `facts` in nu_plugin_biblexicon/src/commands/ladder_read.rs takes a cut only where a chart voice names it (the `match last` whose last arm is `_ => false`), so 525 words keep the מ and find no dictionary word: מֵאֱלֹהִים, מֵאַחֲרֵי, מֵעֲלֵיהֶם, מֵאֶפְרַיִם, מֵחַטָּאתוֹ. A מ of the word's own under tsere (מֵאִיר 'giving light', מֵאָה 'hundred', מֵעִיד) is followed by a full hiriq, tsere, qamats or a mater, so the vowel behind it decides.
+
+1. nu_plugin_biblexicon/src/commands/chart/proclitic.rs: `pub fn min_by_vowel(s: &Stem, o: i64) -> bool`: at offset o a מ with tsere, the next letter א ה ח ע or ר, and that letter's vowel a hataf (any of the three), a sheva, a segol or a patah; except
+   - א followed by נ (the verb מאן 'refuse': מֵאֲנוּ, מֵאַנְתָּ),
+   - ע with segol (מֵעֶיךָ, the noun מעים 'bowels'),
+   - ר with patah (מֵרַב, מֵרַע).
+   The three exceptions are a small table with a ground each, not inline conditions. Export it as the other names are.
+2. ladder_read.rs: in that match an arm for \"proclitic_min\": true where min_by_vowel holds at the cut's own מ (offset c.letters - 1, so a ו before it is allowed for). Every other מֵ word keeps waiting for a voice, as now. The chart itself does not change: no other file.
+3. Tests in the module where proclitic_cuts is tested (chart/tests/words.rs), names beginning `min_vowel_`: true for מֵאֱלֹהִים, מֵאַחֲרֵי, מֵעֲלֵיהֶם, מֵאֶפְרַיִם, מֵרְשָׁעִים and, at offset 1, וּמֵאַחֲרֵי; false for מֵאִיר, מֵאָה, מֵאוֹת, מֵאֲנוּ, מֵעֶיךָ, מֵרַע.
+
+Counted over the whole Hebrew Bible against the segmentation of OSHB (a check, not the ground): this condition holds for 1,049 words, every one a prefix; 303 of them are missed today.
+Use the `cargo_check` tool with tests; cargo inside run_nu runs out of time.",
+    files: [
+      "nu_plugin_biblexicon/src/commands/chart/proclitic.rs",
+      "nu_plugin_biblexicon/src/commands/ladder_read.rs",
+      "nu_plugin_biblexicon/src/commands/chart/tests/words.rs"
+    ],
+    check: "cd nu_plugin_biblexicon; let r = (^cargo test --release | complete); let l = ($r.stdout | lines | where {|x| $x =~ 'min_vowel_.* ok$' } | length); if $r.exit_code != 0 or $l < 2 { error make {msg: $'($l) min_vowel_ tests passed; ($r.stdout | lines | where {|x| $x =~ 'FAILED|panicked' } | first 5 | str join '; ') ($r.stderr | str substring (-500)..)'} }; if (open --raw src/commands/ladder_read.rs) !~ 'min_by_vowel' { error make {msg: 'ladder_read.rs does not ask min_by_vowel'} }",
+    fails_with: "0 min_vowel_ tests passed",
+    crate: nu_plugin_biblexicon
+  }
+]
