@@ -13,6 +13,8 @@
 # the state the declared fields, the questions with their answers, a threshold per question; ai-contract-decide).
 # ai-task takes a task, picks the contract (or is told it) and runs it.
 #
+# A contract may extend another (`metadata.extends`); the file's form and what is inherited: ai/data/contracts/README.md.
+#
 # Who answers: a purpose (--purpose finder, ai-purpose lists them), or a server and model given per call (--url,
 # --model), held in memory and never written to the provider table.
 
@@ -32,24 +34,75 @@ const BUILTIN = (path self data/contracts)
 # Where contracts are looked for, in order: --dir (else $env.AI_CONTRACTS, else ./contracts), then ai.nu's own.
 export def contract-dirs [dir?: string] { [(contract-dir $dir) $BUILTIN] | uniq | where {|d| $d | path exists } }
 
-# A contract by name (rate-reading → <dir>/rate_reading.toml) or by path.
-export def ai-contract-load [name: string, --dir: string] {
-    let file = $"($name | str replace -a '-' '_').toml"
-    # the project's contract first, then ai.nu's own of that name
-    let p = if ($name | str ends-with '.toml') { $name | path expand } else {
-        contract-dirs $dir | each {|d| $d | path join $file } | where {|f| $f | path exists } | get -o 0 | default (contract-dir $dir | path join $file)
-    }
-    if not ($p | path exists) { error make {msg: $"no contract ($name) at ($p)"} }
+const VERBS = [Enrich Decide Investigate Enact]
+const FIELD_TYPES = [string number integer boolean array]
+
+# The file of a contract by name (rate-reading → rate_reading.toml) in the directories given, or by path; null if none.
+def contract-file [name: string, dirs: list<string>] {
+    if ($name | str ends-with '.toml') { [($name | path expand)] } else {
+        $dirs | each {|d| $d | path join $"($name | str replace -a '-' '_').toml" }
+    } | where {|f| $f | path exists } | get -o 0
+}
+
+# A contract's file with what it extends merged in, and its `lineage`, root first. `below`: the contracts that led here
+# ({name, path}), to name the chain in an error and to notice a circle.
+def resolve-contract [p: string, dirs: list<string>, below: list = []] {
     let c = open $p
-    for k in [metadata action] {
-        if ($c | get -o $k) == null { error make {msg: $"contract ($p) has no [($k)]"} }
+    if ($c | get -o metadata) == null { error make {msg: $"contract ($p) has no [metadata]"} }
+    let name = $c.metadata.name? | default ($p | path parse | get stem)
+    let chain = $below | append {name: $name, path: $p}
+    let arrows = {|names| $names | str join ' → ' }
+    if $p in ($below | get -o path | default []) { error make {msg: $"contracts extend each other in a circle: (do $arrows $chain.name)"} }
+    let label = $"($name) v($c.metadata.version? | default '?')"
+    let extends = $c.metadata.extends? | default ''
+    if $extends == '' { return ($c | upsert lineage [$label]) }
+    let file = contract-file $extends $dirs
+    if $file == null { error make {msg: $"contract ($name) extends ($extends), which is not found: (do $arrows ($chain.name | append $extends))"} }
+    let parent = resolve-contract $file $dirs $chain
+    extend-contract $parent $c | upsert lineage ($parent.lineage | append $label)
+}
+
+# A child on its parent: the prompt, lessons, standards and tools add up, any other key of role, action and prompt is
+# the child's where it has one, and any other section (schema, state, questions) is the child's whole.
+def extend-contract [parent: record, child: record] {
+    let own = {|section, key| [$parent $child] | each {|c| $c | get -o $section | default {} | get -o $key } | compact }
+    let sections = [role action prompt] | reduce -f {} {|k, acc|
+        $acc | insert $k (($parent | get -o $k | default {}) | merge ($child | get -o $k | default {}))
     }
+    let tools = do $own action tools | flatten | uniq
+    let lessons = do $own prompt lessons | flatten | uniq
+    let system = do $own prompt system | str trim | where $it != '' | str join "\n\n"
+    let standards = [$parent $child] | each {|c| $c.standards? | default [] } | flatten | uniq
+    # what neither has stays absent, so the loaded contract is judged as one written whole
+    let merged = $sections
+        | if ($tools | is-not-empty) { upsert action.tools $tools } else { $in }
+        | if ($lessons | is-not-empty) { upsert prompt.lessons $lessons } else { $in }
+        | if $system != '' { upsert prompt.system $system } else { $in }
+        | insert standards $standards
+        | transpose k v | where {|x| $x.v | is-not-empty } | reduce -f {} {|x, acc| $acc | insert $x.k $x.v }
+    $parent | reject -o metadata | merge $child | merge $merged
+}
+
+# A contract by name (rate-reading → <dir>/rate_reading.toml) or by path, with what it extends merged in, its `path`
+# and its `lineage` (["worker v1" "nu-developer v19"], root first).
+export def ai-contract-load [name: string, --dir: string] {
+    # the project's contract first, then ai.nu's own of that name
+    let dirs = contract-dirs $dir
+    let p = contract-file $name $dirs
+    if $p == null {
+        let wanted = if ($name | str ends-with '.toml') { $name | path expand } else { contract-dir $dir | path join $"($name | str replace -a '-' '_').toml" }
+        error make {msg: $"no contract ($name) at ($wanted)"}
+    }
+    # one given by path finds its parent beside it first: the caller may not say the directory again
+    let c = resolve-contract $p (if ($name | str ends-with '.toml') { $dirs | prepend ($p | path dirname) | uniq } else { $dirs })
+    if ($c | get -o action) == null { error make {msg: $"contract ($p) has no [action]"} }
     # Enrich: one answer per record (ai-contract-ask); Investigate and Enact: a tool loop (ai-code); Decide: typed
     # questions (ai-contract-decide), which have no prompt
-    if $c.action.verb not-in [Enrich Investigate Enact Decide] {
-        error make {msg: $"contract ($c.metadata.name): verb ($c.action.verb) is not built \(Enrich, Investigate, Enact and Decide are\)"}
+    let verb = $c.action.verb? | default ''
+    if $verb not-in $VERBS {
+        error make {msg: $"contract ($c.lineage | last): verb '($verb)' is not built \(($VERBS | str join ', ') are\)"}
     }
-    if $c.action.verb == 'Decide' {
+    if $verb == 'Decide' {
         if ($c.questions? | default {} | is-empty) { error make {msg: $"contract ($p) is Decide and has no [questions.<id>]"} }
     } else if ($c | get -o prompt) == null { error make {msg: $"contract ($p) has no [prompt]"} }
     $c | insert path $p
@@ -58,9 +111,11 @@ export def ai-contract-load [name: string, --dir: string] {
 # The contracts that can be used here: the project's (--dir, $env.AI_CONTRACTS or ./contracts), then ai.nu's own; a
 # project's contract shadows ai.nu's of the same name.
 export def ai-contract-list [--dir: string] {
-    contract-dirs $dir | each {|d| glob ($d | path join '*.toml') | each {|p|
-        let c = open $p
-        {name: $c.metadata.name, version: $c.metadata.version, verb: $c.action.verb, domain: ($c.role?.domain? | default ''),
+    let dirs = contract-dirs $dir
+    $dirs | each {|d| glob ($d | path join '*.toml') | each {|p|
+        # verb and domain may be the parent's; a contract whose parent is missing is still listed (ai-contract-lint says why)
+        let c = try { resolve-contract $p $dirs } catch { open $p }
+        {name: $c.metadata.name, version: $c.metadata.version, verb: ($c.action?.verb? | default ''), domain: ($c.role?.domain? | default ''),
          description: $c.metadata.description, from: (if $d == $BUILTIN { 'ai.nu' } else { $d }), path: $p}
     } } | flatten | uniq-by name
 }
@@ -68,9 +123,18 @@ export def ai-contract-list [--dir: string] {
 # Contract names, for completion.
 export def cmpl-contract [] { ai-contract-list | each {|c| {value: $c.name, description: $"($c.verb): ($c.description)"} } }
 
+# The prompt's text: the system prompt, then the lessons, a line each.
+export def ai-contract-system [c: record] {
+    let system = $c.prompt.system? | default ''
+    let lessons = $c.prompt.lessons? | default []
+    if ($lessons | is-empty) { return $system }
+    [($system | str trim --right) (["Lessons:"] | append ($lessons | each {|l| $"- ($l | str trim)" }) | str join "\n")]
+        | where $it != '' | str join "\n\n"
+}
+
 # The contract as a prompt record (the prompt table: name, system, template, placeholder, description).
 export def ai-contract-prompt [c: record] {
-    {name: $c.metadata.name, system: $c.prompt.system, template: ($c.prompt.template? | default '{{}}'),
+    {name: $c.metadata.name, system: (ai-contract-system $c), template: ($c.prompt.template? | default '{{}}'),
      placeholder: '[]', description: $"($c.metadata.description) \(contract v($c.metadata.version)\)"}
 }
 
@@ -84,47 +148,177 @@ export def ai-contract-install [name: string, --dir: string] {
 # Whether an answer has the contract's shape: the problems, empty when it does.
 export def ai-contract-check [c: record, input: record, out: record] {
     let fill = $c.schema?.fill? | default {}
-    let missing = $fill | columns | where {|k| ($out | get -o $k) == null } | each {|k| $"missing ($k)" }
-    let bad_enum = $fill | transpose k spec
-        | where {|f| ($f.spec.enum? | default null) != null and ($out | get -o $f.k) != null and ($out | get $f.k) not-in $f.spec.enum }
-        | each {|f| $"($f.k): '($out | get $f.k)' not one of ($f.spec.enum | str join ', ')" }
-    let bad_type = $fill | transpose k spec | where {|f| ($out | get -o $f.k) != null } | each {|f|
-        let d = $out | get $f.k | describe
-        match ($f.spec.type? | default (if ($f.spec.enum? | default null) != null { 'string' } else { '' })) {
-            'string' => (if $d != 'string' { $"($f.k): not a string" }),
-            'array' => (if not ($d =~ '^(list|table)') { $"($f.k): not a list" }),
-            _ => null
-        }
-    } | compact
+    let shape = $fill | transpose k spec | each {|f| value-problems $c.metadata.name $f.k $f.spec ($out | get -o $f.k) } | flatten
     let extra = $out | columns | where {|k| $k not-in ($fill | columns) and $k not-in ($input | columns) } | each {|k| $"extra key ($k)" }
     # a record echoed back must keep the input as it came
     let altered = if ($c.action.returns? | default 'fields') == 'record' {
         $input | columns | where {|k| ($out | get -o $k) != ($input | get $k) } | each {|k| $"altered input ($k)" }
     } else { [] }
-    [$missing $bad_enum $bad_type $extra $altered] | flatten
+    [$shape $extra $altered] | flatten
+}
+
+# What is wrong with one value under its field spec, inside arrays too; `at` is its place (recognitions[0].closest).
+def value-problems [contract: string, at: string, spec: any, value: any] {
+    let t = field-type $contract $at $spec
+    if $value == null { return [$"missing ($at)"] }
+    let d = $value | describe
+    let fits = match $t {
+        'string' => ($d == 'string'),
+        'number' => ($d in [int float]),
+        'integer' => ($d == 'int'),
+        'boolean' => ($d == 'bool'),
+        'array' => ($d =~ '^(list|table)'),
+    }
+    if not $fits { return [$"($at): not (if $t in [array integer] { 'an' } else { 'a' }) ($t)"] }
+    if $t != 'array' {
+        let enum = $spec.enum? | default null
+        return (if $enum != null and $value not-in $enum { [$"($at): '($value)' not one of ($enum | str join ', ')"] } else { [] })
+    }
+    let one = item-spec $spec
+    $value | enumerate | each {|x|
+        let here = $"($at)[($x.index)]"
+        if $one != null { value-problems $contract $here $one $x.item } else if not ($x.item | describe | str starts-with 'record') {
+            [$"($here): not a record"]
+        } else {
+            $spec.items | transpose k v | each {|i| value-problems $contract $"($here).($i.k)" $i.v ($x.item | get -o $i.k) } | flatten
+                | append ($x.item | columns | where {|k| $k not-in ($spec.items | columns) } | each {|k| $"extra key ($here).($k)" })
+        }
+    } | flatten
 }
 
 # The answer's JSON schema, from the declared fields, for a contract that returns only them (`[action] constrain`,
 # default true): the server holds the model to it. A record echoed back is not constrained (its keys are the input's).
 export def ai-contract-schema [c: record] {
     let fill = $c.schema?.fill? | default {}
+    # built even where it is not sent, so that a type the check cannot judge fails before the model is asked
+    let props = $fill | transpose k spec | reduce -f {} {|f, acc| $acc | insert $f.k (field-schema $c.metadata.name $f.k $f.spec) }
     if ($c.action.returns? | default 'fields') != 'fields' or not ($c.action.constrain? | default true) or ($fill | is-empty) { return null }
-    let props = $fill | transpose k spec | reduce -f {} {|f, acc| $acc | insert $f.k (field-schema $f.spec) }
     {type: object, properties: $props, required: ($fill | columns), additionalProperties: false}
 }
 
-# One declared field as JSON schema: a string (with its enum), or an array of records (`items`: field name to spec,
-# each required), with at most `max_items`.
-def field-schema [spec: record] {
-    let t = $spec.type? | default string
+# A field's type (string where it gives none); an error where it is not one of FIELD_TYPES: the server would be sent an
+# invalid schema.
+def field-type [contract: string, field: string, spec: any] {
+    let t = if ($spec | describe | str starts-with 'record') { $spec.type? | default 'string' } else { $spec }
+    if $t not-in $FIELD_TYPES {
+        error make {msg: $"contract ($contract): field ($field) has type ($t | to nuon): ($FIELD_TYPES | str join ', ') are the types"}
+    }
+    $t
+}
+
+# The spec of an array's items when they are plain values: `items = {type = "integer"}` or `{enum = [...]}`, strings
+# where it says nothing; null when `items` names the fields of a record.
+def item-spec [spec: record] {
+    let items = $spec.items? | default {}
+    if ($items | is-empty) { {type: string} } else if ($items.type? | describe) == 'string' or ($items.enum? | describe | str starts-with 'list') { $items } else { null }
+}
+
+# One declared field as JSON schema: a plain type (with its enum), or an array of plain values or of records (`items`:
+# field name to spec, each required), with at most `max_items`.
+def field-schema [contract: string, field: string, spec: any] {
+    let t = field-type $contract $field $spec
     if $t == 'array' {
-        let items = $spec.items? | default {}
-        let inner = if ($items | is-empty) { {type: string} } else {
-            {type: object, properties: ($items | transpose k v | reduce -f {} {|i, acc| $acc | insert $i.k (field-schema $i.v) }),
-             required: ($items | columns), additionalProperties: false}
+        let one = item-spec $spec
+        let inner = if $one != null { field-schema $contract $"($field).items" $one } else {
+            {type: object, properties: ($spec.items | transpose k v | reduce -f {} {|i, acc| $acc | insert $i.k (field-schema $contract $"($field).items.($i.k)" $i.v) }),
+             required: ($spec.items | columns), additionalProperties: false}
         }
         {type: array, items: $inner} | if ($spec.max_items? | default null) != null { insert maxItems $spec.max_items } else { $in }
-    } else if ($spec.enum? | default null) != null { {type: string, enum: $spec.enum} } else { {type: $t} }
+    } else if ($spec.enum? | default null) != null { {type: $t, enum: $spec.enum} } else { {type: $t} }
+}
+
+# What is wrong with a contract, or with all of a directory's (--dir, $env.AI_CONTRACTS or ./contracts; ai.nu's own
+# where there is none): {contract, level, problem}. An error keeps it from working; a warning costs quality or tokens.
+export def ai-contract-lint [name?: string@cmpl-contract, --dir: string] {
+    if $dir != null and not ($dir | path exists) { error make {msg: $"no directory ($dir)"} }
+    let dirs = contract-dirs $dir
+    if $name == null { return (glob ($dirs | first | path join '*.toml') | sort | each {|p| lint-file $p $dir } | flatten) }
+    let p = contract-file $name $dirs
+    if $p == null { return [{contract: $name, level: error, problem: $"does not load: no contract ($name) in ($dirs | str join ', ')"}] }
+    lint-file $p $dir
+}
+
+def lint-file [p: string, dir?: string] {
+    let stem = $p | path parse | get stem
+    let raw = try { {c: (open $p)} } catch {|e| {error: $e.msg} }
+    if $raw.error? != null { return [{contract: $stem, level: error, problem: $"does not load: ($raw.error)"}] }
+    let own = $raw.c
+    let meta = $own.metadata? | default {}
+    let loaded = try { {c: (ai-contract-load $p --dir $dir)} } catch {|e| {error: $e.msg} }
+    let named = [name version description] | where {|k| $meta | get -o $k | is-empty } | each {|k| $"no metadata.($k)" }
+    let misnamed = if ($meta.name? | is-not-empty) and ($meta.name | str replace -a '-' '_') != $stem { [$"name ($meta.name) does not match the file ($stem).toml"] } else { [] }
+    let failed = if $loaded.error? != null { [$"does not load: ($loaded.error)"] } else { [] }
+    # one that does not load is judged on its own file, as far as that goes
+    let c = $loaded.c? | default $own
+    let fill = $c.schema?.fill? | default {} | transpose k spec
+    let types = $fill | each {|f| try { field-schema ($meta.name? | default $stem) $f.k $f.spec; null } catch {|e| $e.msg } } | compact
+    let verb = $c.action?.verb? | default ''
+    let tools = $c.action?.tools? | default []
+    let unusable = if $loaded.error? != null { [] } else {
+        [(if $verb == 'Enrich' and ($fill | is-empty) { 'Enrich without schema.fill' })
+         (if $verb in [Investigate Enact] and ($tools | is-empty) { $"($verb) without action.tools" })] | compact
+    }
+    let unknown = $tools | where {|t| $t not-in ($env.AI_TOOLS? | default {} | columns) } | each {|t| $"tool ($t) is not registered" }
+
+    let prompt = if ($c.prompt? | is-empty) { '' } else { ai-contract-system $c }
+    let own_prompt = if ($own.prompt? | is-empty) { '' } else { ai-contract-system $own }
+    let unnamed = $fill | where {|f| $prompt !~ $"\\b($f.k | str replace -ra '(\W)' '\$1')\\b" } | each {|f| $"field ($f.k) is not named in the prompt" }
+    # the answer is written in the declared order: a verdict given first is not reasoned, only defended
+    let is_ground = {|f| $f.k =~ '(^|_)(reason|ground|mechanism)' and ($f.spec.enum? == null) }
+    let early = $fill | enumerate | where {|x| $x.item.spec.enum? != null } | each {|x|
+        let after = $fill | skip ($x.index + 1) | where {|f| do $is_ground $f } | get -o k | default []
+        if ($after | is-not-empty) { $"($x.item.k) is decided before ($after | str join ', '): put the free text first" }
+    } | compact
+    let apart = if $loaded.error? == null and $verb == 'Enact' and not ($c.lineage | any {|l| $l starts-with 'worker v' }) { ['a developer contract that does not extend worker'] } else { [] }
+    let tool_text = if $own_prompt =~ '(?im)^\s*(#+[^\n]*\btools\b[^\n]*|((your|the)\s+)?tools\s*(:[^\n]*)?)$' { ['the prompt has a Tools section: their schemas are sent already'] } else { [] }
+    let size = $own_prompt | str length
+    let long = if $size > 6000 { [$"own prompt is ($size) characters, over 6000"] } else { [] }
+
+    let row = {|level| each {|x| {contract: ($meta.name? | default $stem), level: $level, problem: $x} } }
+    [$failed $named $misnamed $types $unusable $unknown] | flatten | do $row error
+        | append ([$unnamed $early $apart $tool_text $long] | flatten | do $row warn)
+}
+
+# Start a contract: <dir>/<name>.toml, minimal and valid, to be filled in; its path. Never over a file that is there.
+export def ai-contract-new [
+    name: string
+    --extends: string@cmpl-contract
+    --verb: string   # Enrich, Decide, Investigate or Enact; default: the parent's, else Enrich
+    --dir: string
+] {
+    if $name !~ '^[A-Za-z0-9][A-Za-z0-9_-]*$' { error make {msg: $"a contract's name is letters, digits and '-': ($name)"} }
+    let p = contract-dir $dir | path join $"($name | str replace -a '-' '_').toml"
+    if ($p | path exists) { error make {msg: $"($p) is there already"} }
+    let parent = if ($extends | is-empty) { null } else { ai-contract-load $extends --dir $dir }
+    let verb = $verb | default ($parent.action?.verb? | default 'Enrich')
+    if $verb not-in $VERBS { error make {msg: $"verb ($verb): ($VERBS | str join ', ') are the verbs"} }
+
+    let tools = if $verb not-in [Investigate Enact] or ($parent.action?.tools? | is-not-empty) { [] } else {
+        ['find_files' 'read_file'] | append (if $verb == 'Enact' { ['propose_edit' 'propose_write'] } else { [] })
+    }
+    let head = [
+        '[metadata]' $'name = "($name)"' 'version = 1' 'description = "One line: what it does, and when to choose it."'
+        ...(if $parent != null { [$'extends = "($parent.metadata.name)"'] } else { [] })
+        '' '[role]' 'domain = ""' 'persona = ""'
+        '' '[action]' $'verb = "($verb)"'
+        ...(if ($tools | is-not-empty) { [$"tools = ($tools | to json -r)"] } else { [] })
+    ]
+    let body = match $verb {
+        'Enrich' => [
+            '' '[schema.input]' 'text = "what the record holds"'
+            '' '[schema.fill.reason]' 'type = "string"'
+            '' '[schema.fill.verdict]' 'enum = ["yes", "no", "cannot_tell"]'
+            '' '[prompt]' "system = '''" 'Judge the text. reason: one sentence. verdict: yes, no, or cannot_tell.' "'''" 'lessons = []'
+        ],
+        'Decide' => [
+            '' '[state]' 'fields = ["text"]'
+            '' '[questions.holds]' 'type = "noul"' 'question = "Does it hold?"' 'yes = "It holds."' 'no = "It does not hold."' 'threshold = 0.9'
+        ],
+        _ => ['' '[prompt]' "system = '''" "What this contract's work needs and nothing else says." "'''" 'lessons = []']
+    }
+    mkdir ($p | path dirname)
+    $head | append $body | append '' | str join "\n" | save --raw $p
+    $p
 }
 
 # The session a batch is asked in: a purpose's, or one built in memory for a server and model given per call (the
@@ -215,8 +409,9 @@ export def ai-contract-ask [
     let fields = $c.schema?.fill? | default {} | columns
     let tag = if ($tag | is-empty) { $"contract ($c.metadata.name) v($c.metadata.version)" } else { $tag }
     let schema = ai-contract-schema $c
+    let system = ai-contract-system $c
     let answers = $records
-        | each {|r| {system: $c.prompt.system, user: ($r | to json -r), tag: $tag, schema: $schema} }
+        | each {|r| {system: $system, user: ($r | to json -r), tag: $tag, schema: $schema} }
         | ai-ask-batch --purpose $purpose --url $url --model $model --temperature $temperature --max-tokens $max_tokens
     $records | zip $answers | each {|p|
         let raw = $p.1.content | ai-json
