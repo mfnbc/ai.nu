@@ -189,11 +189,11 @@ def main [] {
     let missing = (do $run_in real $e "try { ai-code 'x' --contract godot-developer --quiet; '' } catch {|e| $e.msg }")
     assert ($missing has 'no contract godot-developer') $missing
 
-    # ai.nu's own: the standards with no sections are only searched, and a planner has no way to split or hand in
+    # ai.nu's own: the developer's contract is loaded with its lessons, and a planner has no way to split or hand in
     let s = (do $session '' "ai-code 'x' --contract nu-developer --quiet")
     said lineage $s.lineage
-    assert equal ($s.lineage | length) 2
-    assert ($s.system has 'Lessons:' and $s.system not-has '# Standard:')
+    assert equal ($s.lineage | last | split row ' ' | first) nu-developer
+    assert ($s.system =~ 'Lessons')
     let s = (do $session "$env.AI_BOARD_PLAN = 'nu-developer'; " "ai-code 'x' --contract planner --allow-run --quiet")
     assert equal ($s.tools | sort) [board_add board_card board_list find_files project_checks read_file run_nu]
 
