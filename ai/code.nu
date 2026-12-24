@@ -9,7 +9,7 @@ use base.nu [ai-req ai-call]
 use config.nu [ai-purpose-session]
 use contract.nu [ai-contract-load ai-contract-list ai-contract-ask ai-contract-decide ai-contract-system cmpl-contract]
 use dispatch.nu [ask-dispatcher project-contracts]
-use rag.nu [ai-rag-build]
+use rag.nu [ai-rag-build ai-rag-search]
 use data/tools/nushell.nu [nu-check]
 use data/tools/godot.nu [gd-check]
 use data/tools/scratch.nu [proposal-scratch]
@@ -315,6 +315,12 @@ export def ai-code [
     # a tool that is named and not there would be missing without a word: 43 Godot sessions never compiled their code
     let absent = ($tools | where {|t| ($env.AI_TOOLS | get -o $t) == null })
     if ($absent | is-not-empty) { error make {msg: $"contract ($c.metadata.name): no tool ($absent | str join ', ')"} }
+    # a search plugin built for another Nushell fails on every call, and the session goes on without its documentation
+    if search_nu_docs in $tools {
+        let fault = (try { ai-rag-search $env.AI_CODE_CORPUS "help" -k 1 | ignore; '' } catch {|e| $e.msg })
+        if $fault =~ '(?i)(send|spawn) plugin' { error make {msg: "search_nu_docs does not work: the ai_rag plugin does not load. Rebuild it for this Nushell: cd crates/nu_plugin_ai_rag; cargo build --release; plugin add target/release/nu_plugin_ai_rag"} }
+        if $fault != '' { print -e $"(ansi yellow)search_nu_docs does not work in this session: ($fault | lines | first)(ansi reset)" }
+    }
     let fns = ($tools | each {|t| {type: function, function: ($env.AI_TOOLS | get $t | get schema | select name description parameters)} })
     let log = if $resume != null { $resume | path expand } else {
         mkdir (log-dir); (log-dir) | path join $"($start | format date '%Y%m%d-%H%M%S')-($task | str replace -ra '[^A-Za-z0-9]+' '-' | str substring 0..<40).nuon" }
