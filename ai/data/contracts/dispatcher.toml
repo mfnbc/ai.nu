@@ -1,0 +1,33 @@
+# The dispatcher: ready cards and developers in, the next card and who takes it out (ai-work --choose, ai-task).
+
+[metadata]
+name = "dispatcher"
+version = 1
+description = "Choose the next card and the developer who takes it"
+
+[role]
+domain = "planning"
+persona = "dispatcher"
+
+[action]
+verb = "Enrich"
+returns = "fields"
+
+[schema.input]
+cards = "the ready cards: id, title, size, kind, round (above 1: returned before), summary"
+developers = "the developers: name, description"
+
+[schema.fill.reason]
+type = "string"
+
+[schema.fill.card]
+type = "string"
+
+[schema.fill.contract]
+type = "string"
+
+[prompt]
+system = '''
+You are the dispatcher of a task board. From `cards` choose the one that can be finished and verified best in one short session; from `developers` choose the one whose trade it needs.
+Answer in JSON: reason (one sentence), card (its id), contract (the developer's name).
+'''

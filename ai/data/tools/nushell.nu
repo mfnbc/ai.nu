@@ -26,6 +26,23 @@ const PARSE_FIXES = [
     ['Missing required positional' '\{ *[a-z][\w-]* *\}' 'a closure passes the item on itself: `each {|x| my-command $x }`']
     ['expected \.\.' '\$\w+\?' '`$x?` is not syntax: `?` marks a step of a cell path (`$x.field?`)']
     ['Incomplete math|expected block, closure or record' '\b(and|or)$' 'a condition over several lines goes in parentheses, whole: `if ($a and`, then `$b) {`']
+    ["Types 'nothing' and .* not compatible for the '='" '=' 'a variable that starts as null is declared `mut x: any = null`']
+    ['Extra positional' '\bstr pad-?(left|right)?\b' 'pad with `fill -a r -c "0" -w 4`']
+    ['Invalid literal' '\\[\[\]]' 'a bracket needs no escape in "..."; a regex goes in single quotes']
+]
+
+# Mistakes that parse and then fail or give a wrong result, seen in review. Only what is wrong wherever it stands: a
+# rule that would flag correct code stays a lesson of the contract. `pattern` is matched against one line at a time,
+# with comments and the contents of strings blanked (blank-text).
+const LINT = [
+    [name pattern message];
+    [list-pipeline '\[\s*\$[\w.?-]+\s*\|' 'a pipeline inside a list literal needs parentheses: `[($x | get a)]`; bare, each word is an item']
+    [range-minus-one '(?<![\w.)])0\.\.\((?:\$[\w.?-]+|\(\$[\w.?-]+ \| length\)) - 1\)' 'counts down to -1 when the size is 0: write `0..<$n`']
+    [str-case '\bstr (?:down|up)case\b' 'deprecated: `str lowercase`, `str uppercase`']
+    [has-command '\|\s*has\s' '`has` is an operator between two values: `$list has $x`']
+    [uniq-by-closure '\buniq-by\s+\{' '`uniq-by` takes column names: add the key as a column first']
+    [path-self '^(?!.*\bconst\b).*\bpath self\b' '`path self` runs only at parse time: `const HERE = (path self x)` at module level, then $HERE']
+    [msgpack-twice '\bto msgpackz?\b[^|]*\|\s*save\b(?!.*\s(?:--raw|-\w*r))' '`save` encodes by the extension: pipe the data itself into `save x.msgpackz`']
 ]
 
 # The file that `use <m>` reads from the directory `d`: the file named, or a package's mod.nu; '' when there is none.
@@ -86,6 +103,7 @@ def where-defined [name: string, root: string] {
 # misses it). "OK" when both are clean.
 # The parser's verdict on `code` (checked as a file of its own). With --near (the file it belongs to), it is checked in
 # that file's directory, so its `use` paths resolve, and the commands that file (or its proposal) defines count as known.
+# What the lint table finds follows the verdict as notes.
 export def nu-check [code: string, --near: string] {
     let dir = if $near != null and ($near | path dirname | path exists) { $near | path dirname } else { $nu.temp-dir? | default '/tmp' }
     let defs_in = {|text: string| $text | parse --regex '(?m)^\s*(?:export\s+)?def\s+(?:--\w+\s+)*[\x27"]?([^\s\x27"\[]+)' | get capture0 }
@@ -131,7 +149,22 @@ export def nu-check [code: string, --near: string] {
         | each {|c| $"`($c)` is not a Nushell command \(it would run as an external program, and none is installed\)" }
     let all = ($diags | append $unknown)
     let note = if $elsewhere > 0 { [$"\(($elsewhere) problem\(s\) inside the modules this code imports, not in it\)"] } else { [] }
-    if ($all | is-empty) { ['OK'] | append $note | str join ' ' } else { $all | append $note | str join "\n" }
+    let verdict = if ($all | is-empty) { ['OK'] | append $note | str join ' ' } else { $all | append $note | str join "\n" }
+    # the lint's findings are notes beside the verdict, not part of it: the code parses
+    let lint = (nu-lint $code | each {|h| $"note: line ($h.line): ($h.message)\n    ($lines | get ($h.line - 1) | str trim)" })
+    if ($lint | is-empty) { $verdict } else { [$verdict "Notes (correct those in lines you wrote):"] | append $lint | str join "\n" }
+}
+
+# The code with its comments and the contents of its strings blanked, line for line.
+def blank-text []: string -> string {
+    $in | str replace -ar '(?s)r#+\x27.*?\x27#+|"(?:\\.|[^"\\])*"|\x27[^\x27]*\x27|`[^`\n]*`|(?m:(?<=^|\s)#[^\n]*)' {|| $in | str replace -ar '[^\n]' '_' }
+}
+
+# The lint table's findings in `code`: {line, name, message}, by line.
+export def nu-lint [code: string]: nothing -> table {
+    $code | blank-text | lines | enumerate | each {|l|
+        $LINT | where {|r| $l.item =~ $r.pattern } | each {|r| {line: ($l.index + 1), name: $r.name, message: $r.message} }
+    } | flatten
 }
 
 def ok-path [p: string] { let a = (inside $p); if $a == null { error make {msg: $"($p) is outside the working directory"} }; $a }
