@@ -212,6 +212,28 @@ def test8 [] {
     if $said !~ 'no tool no_such_tool' { error make {msg: $"a missing tool must stop the session: ($said)"} }
 }
 
+# An abstract contract is only to be extended: it owes no shape of its own, and it is never asked.
+def test9 [] {
+    let d = (project)
+    let lint = {|name| ai-contract-lint $name --dir $d | where level == error | get -o problem | default [] }
+    let write = {|name, meta, rest| $"[metadata]\nname = '($name)'\nversion = 1\ndescription = 'd'\n($meta)\n[role]\npersona = 'p'\n[action]\nverb = 'Enrich'\n($rest)\n[prompt]\nsystem = 'the answer'\n" | put $d $name }
+    let fill = '[schema.fill.answer]'
+    do $write abstract 'abstract = true' ''
+    do $write bare '' ''
+    do $write child "extends = 'abstract'" $fill
+    do $write empty "extends = 'abstract'" ''
+    for n in [abstract bare child empty] { said $n (do $lint $n) }
+    assert equal (do $lint abstract) []
+    assert equal (do $lint bare) ['Enrich without schema.fill']
+    assert equal (do $lint child) []
+    assert equal (do $lint empty) ['Enrich without schema.fill']
+    # metadata is not inherited: a child of an abstract contract is judged as one written whole
+    assert equal (ai-contract-load child --dir $d | get metadata.abstract? | default null) null
+    let refused = (fails { [{a: 1}] | ai-contract-ask abstract --dir $d })
+    said 'ask' $refused
+    assert ($refused has 'contract abstract is abstract: ask one that extends it')
+}
+
 def main [] {
     let tests = [
         [name run];
@@ -223,6 +245,7 @@ def main [] {
         ['6 lint' {|| test6 }]
         ['7 new' {|| test7 }]
         ['8 a missing tool' {|| test8 }]
+        ['9 an abstract contract' {|| test9 }]
     ]
     for t in $tests { print $t.name; do $t.run }
     print $"($tests | length) passed"

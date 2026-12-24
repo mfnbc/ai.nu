@@ -254,7 +254,9 @@ def lint-file [p: string, dir?: string] {
     let types = $fill | each {|f| try { field-schema ($meta.name? | default $stem) $f.k $f.spec; null } catch {|e| $e.msg } } | compact
     let verb = $c.action?.verb? | default ''
     let tools = $c.action?.tools? | default []
-    let unusable = if $loaded.error? != null { [] } else {
+    # an abstract contract exists only to be extended: it is not asked, so it owes no shape of its own
+    let abstract = $c.metadata?.abstract? | default false
+    let unusable = if $loaded.error? != null or $abstract { [] } else {
         [(if $verb == 'Enrich' and ($fill | is-empty) { 'Enrich without schema.fill' })
          (if $verb in [Investigate Enact] and ($tools | is-empty) { $"($verb) without action.tools" })] | compact
     }
@@ -405,6 +407,7 @@ export def ai-contract-ask [
 ] {
     let records = $in
     let c = ai-contract-load $name --dir $dir
+    if ($c.metadata?.abstract? | default false) { error make {msg: $"contract ($name) is abstract: ask one that extends it"} }
     if $c.action.verb != 'Enrich' { error make {msg: $"contract ($name) is ($c.action.verb): ask it with ai-code, not ai-contract-ask"} }
     let fields = $c.schema?.fill? | default {} | columns
     let tag = if ($tag | is-empty) { $"contract ($c.metadata.name) v($c.metadata.version)" } else { $tag }
