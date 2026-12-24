@@ -8,6 +8,8 @@ const CASES = [
     [rule bad good];
     [list-pipeline 'let y = [$x | get a]' 'let y = [($x | get a)]']
     [list-pipeline 'f [ $r.items? | first ]' 'let c = [$x {|v| $v | first }]']
+    [list-operator 'let u = [($l | str join) + $w.behind]' 'let u = [(($l | str join) + $w.behind)]']
+    [list-operator '[$a + $b]' '[($a + $b) $c]']
     [range-minus-one '0..($n - 1) | each {|i| $i }' '0..<$n | each {|i| $i }']
     [range-minus-one 'for i in 0..(($rows | length) - 1) { }' 'for i in 10..($n - 1) { }']
     [str-case '$s | str downcase' '$s | str lowercase']

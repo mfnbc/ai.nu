@@ -37,6 +37,7 @@ const PARSE_FIXES = [
 const LINT = [
     [name pattern message];
     [list-pipeline '\[\s*\$[\w.?-]+\s*\|' 'a pipeline inside a list literal needs parentheses: `[($x | get a)]`; bare, each word is an item']
+    [list-operator '\[\s*(?:\([^()\[\]]*(?:\([^()]*\)[^()\[\]]*)*\)|\$[\w.?-]+)\s*(?:\+|\+\+)\s' 'an operator inside a list literal needs parentheses: `[($a + $b)]`; bare, `+` is an item']
     [range-minus-one '(?<![\w.)])0\.\.\((?:\$[\w.?-]+|\(\$[\w.?-]+ \| length\)) - 1\)' 'counts down to -1 when the size is 0: write `0..<$n`']
     [str-case '\bstr (?:down|up)case\b' 'deprecated: `str lowercase`, `str uppercase`']
     [has-command '\|\s*has\s' '`has` is an operator between two values: `$list has $x`']
