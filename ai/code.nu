@@ -7,7 +7,8 @@
 # <path>.proposed files. Nothing it does writes a project file. The session is saved; ai-code --resume answers it.
 use base.nu [ai-req ai-call]
 use config.nu [ai-purpose-session]
-use contract.nu [ai-contract-load ai-contract-list ai-contract-ask ai-contract-decide ai-ask-batch ai-json cmpl-contract]
+use contract.nu [ai-contract-load ai-contract-list ai-contract-ask ai-contract-decide ai-contract-system cmpl-contract]
+use dispatch.nu [ask-dispatcher project-contracts]
 use rag.nu [ai-rag-build]
 use data/tools/nushell.nu [nu-check]
 use data/tools/godot.nu [gd-check]
@@ -244,7 +245,7 @@ export def ai-code [
     --files(-f): list<string> = []   # files to put in front of the model at the start (relative to --dir)
     --purpose(-u): string = 'reasoner'
     --contract(-c): string = 'nu-developer'
-    --contracts: string          # the directory of the contract (default: ai.nu's own)
+    --contracts: string          # the project's contracts (default: $env.AI_CONTRACTS, else <project>/contracts); ai.nu's are found after them
     --steps(-s): list<string> = []   # the work in order, given one at a time (the task is then the goal)
     --max-turns: int             # per step; default: the contract's max_iterations
     --analysis                   # a question, not a change: the propose tools and the gate that asks for proposals are off
@@ -260,13 +261,14 @@ export def ai-code [
     --quiet(-q)
 ] {
     let root = ($dir | default (pwd) | path expand)
-    let c = (ai-contract-load $contract --dir ($contracts | default $CONTRACTS))
+    let c = (ai-contract-load $contract --dir (project-contracts $root $contracts))
     if $c.action.verb not-in [Investigate Enact] { error make {msg: $"contract ($contract) is ($c.action.verb): ai-code runs Investigate and Enact"} }
     let enact = ($c.action.verb == 'Enact' and not $analysis)
+    # the board's tools are offered only in its sessions: one that plans (ai-plan) or one that works on a card (ai-work)
+    let board_tools = (if ($env.AI_BOARD_PLAN? | default '') != '' { [board_list board_card board_add] } else if ($env.AI_BOARD_CARD? | default '') != '' { [board_list board_card board_split board_hand_in] } else { [] })
     let tools = ($c.action.tools | where {|t| $enact or not ($t | str starts-with 'propose') }
         | where {|t| $allow_run or $t != 'run_nu' }
-        # the board's tools, only in a session that works on a card (ai-work)
-        | where {|t| ($env.AI_BOARD_CARD? | default '') != '' or not ($t | str starts-with 'board_') })
+        | where {|t| $t in $board_tools or not ($t | str starts-with 'board_') })
     let s = (ai-purpose-session $purpose)
     let max = ($max_turns | default ($c.action.max_iterations? | default 20))
     let thinking = if $no_think { 1 } else { 2 }
@@ -291,7 +293,8 @@ export def ai-code [
     # the opening: the task, the project's place, the files asked for
     let shown = ($files | each {|f| let p = ($root | path join $f)
         if ($p | path exists) { $"### ($f)\n```\n(open --raw $p)\n```" } else { $"### ($f) \(does not exist yet\)" } } | str join "\n\n")
-    let standards = ($c.standards? | default [] | each {|st| standard-text $st })
+    # `sections = []`: the standard is only searched (the corpus has its references), nothing of it is in the prompt
+    let standards = ($c.standards? | default [] | where {|st| $st.sections? != [] } | each {|st| standard-text $st })
     # AGENTS.md: the project's own conventions, read once per session and added after the contract's prompt and standards
     let agents_md_path = ($root | path join 'AGENTS.md')
     let agents_md_included = (not $no_agents_md) and ($agents_md_path | path exists)
@@ -304,7 +307,7 @@ export def ai-code [
             $"# This project \(AGENTS.md\)\n\n($raw)"
         }
     } else { null }
-    let system = ([$c.prompt.system] | append ($standards | get text) | append (if $agents_md_text != null { [$agents_md_text] } else { [] }) | str join "\n\n")
+    let system = ([(ai-contract-system $c)] | append ($standards | get text) | append (if $agents_md_text != null { [$agents_md_text] } else { [] }) | str join "\n\n")
     let n = ($steps | length)
     let first = if $n == 0 { $"Task: ($task)" } else {
         $"Goal: ($task)\n\nThis is built a step at a time. Do only the current step: propose it, try it, and when it works answer briefly with what works and what you learned. The next step follows your answer.\n\nStep 1 of ($n): ($steps | first)" }
@@ -443,7 +446,7 @@ export def ai-code [
             }
         }
         $unproposed = if ($r.tools | any {|t| $t.function.name | str starts-with 'propose' }) { 0 } else { $unproposed + 1 }
-        {task: $task, steps: $steps, dir: $root, contract: $"($c.metadata.name) v($c.metadata.version)", standards: ($standards | get source), model: $s.model, agents_md: $agents_md_included, req: $req, tools: $used} | to nuon | save -f $log
+        {task: $task, steps: $steps, dir: $root, contract: $"($c.metadata.name) v($c.metadata.version)", lineage: $c.lineage, standards: ($standards | get source), model: $s.model, agents_md: $agents_md_included, req: $req, tools: $used} | to nuon | save -f $log
     }
     let finished = ($answer != '')
     if not $finished {
@@ -459,7 +462,7 @@ export def ai-code [
     let recurring = ($errors | compact | uniq --count | where count >= $RECURRING | sort-by count --reverse | rename error count)
     if ($recurring | is-not-empty) and not $quiet { print -e $"(ansi yellow)recurring errors: ($recurring | each {|e| $'($e.count)x ($e.error)' } | str join ' | ')(ansi reset)" }
     let req_final = ($req | ai-req $s -r assistant $answer)
-    {task: $task, steps: $steps, dir: $root, contract: $"($c.metadata.name) v($c.metadata.version)", standards: ($standards | get source), model: $s.model, agents_md: $agents_md_included, finished: $finished, recurring_errors: $recurring, req: $req_final, tools: $used} | to nuon | save -f $log
+    {task: $task, steps: $steps, dir: $root, contract: $"($c.metadata.name) v($c.metadata.version)", lineage: $c.lineage, standards: ($standards | get source), model: $s.model, agents_md: $agents_md_included, finished: $finished, recurring_errors: $recurring, req: $req_final, tools: $used} | to nuon | save -f $log
     # the session's own proposals (its propose_* calls that were recorded)
     let proposals = ($used | where {|u| ($u.tool | str starts-with 'propose') and ($u.result | str starts-with 'Proposal recorded') }
         | get args.path | uniq | each {|p| {path: $p, proposed: $"($p).proposed", new: (not ($root | path join $p | path exists))} })
@@ -549,7 +552,8 @@ export def ai-code-stats [
 # choose among those that can take this input: piped records go to an Enrich contract (one answer per record), a task
 # in words to an Investigate or Enact contract (a tool loop, ai-code). The choice is constrained to the contracts'
 # names, or none, with a reason, and printed before it runs; --pick only shows it. The project's contracts are found
-# first (--dir, $env.AI_CONTRACTS or ./contracts), then ai.nu's own.
+# first (--dir, $env.AI_CONTRACTS or <project>/contracts), then ai.nu's own. The planner and the dispatcher are not among
+# them: they work on the board (ai-plan, ai-work --choose).
 export def ai-task [
     task: string = ''
     --contract(-c): string@cmpl-contract
@@ -567,30 +571,29 @@ export def ai-task [
     let records = $in
     let piped = ($records != null)
     if not $piped and $task == '' { error make {msg: "a task in words, or records piped in"} }
-    let eligible = (ai-contract-list --dir $dir | where {|c| if $piped { $c.verb in [Enrich Decide] } else { $c.verb in [Investigate Enact] } })
+    let dir = (project-contracts ($project | default (pwd)) $dir)
+    let eligible = (ai-contract-list --dir $dir | where name not-in [planner dispatcher] | where {|c| if $piped { $c.verb in [Enrich Decide] } else { $c.verb in [Investigate Enact] } })
     if ($eligible | is-empty) { error make {msg: $"no contract here takes (if $piped { 'records' } else { 'a task in words' })"} }
     let chosen = if $contract != null {
         let c = ($eligible | where name == $contract | get -o 0)
         if $c == null { error make {msg: $"contract ($contract) is not here, or cannot take (if $piped { 'records' } else { 'a task in words' }): ($eligible | get name | str join ', ')"} }
         $c | insert reason 'named'
     } else {
-        let list = ($eligible | each {|c| $"- ($c.name) \(($c.verb), ($c.domain)\): ($c.description)" } | str join "\n")
-        let what = if $piped { $"Records like this one:\n($records | first | to json -r | str substring 0..<1500)\nTask: ($task)" } else { $"Task: ($task)" }
-        let schema = {type: object, properties: {contract: {type: string, enum: ($eligible | get name | append none)}, reason: {type: string}},
-                      required: [contract reason], additionalProperties: false}
-        let a = ([{system: "You route a task to the contract (a defined role and scope for a model) that fits it best. Answer none when none fits. Answer with JSON: {\"contract\": name, \"reason\": one sentence}.",
-                   user: $"Contracts:\n($list)\n\n($what)", tag: 'ai-task pick', schema: $schema}] | ai-ask-batch --purpose $picker --max-tokens 200 | first)
-        let r = ($a.content | ai-json)
-        if ($r.contract? | default none) == 'none' { error make {msg: $"no contract fits \(($r.reason? | default $a.error)\). Here: ($eligible | get name | str join ', ')"} }
-        $eligible | where name == $r.contract | first | insert reason ($r.reason? | default '')
+        # the task as the one card; `none` is a developer like the others, so the answer may name it
+        let summary = (if $piped { $"Records like this one:\n($records | first | to json -r | str substring 0..<1500)\nTask: ($task)" } else { $task })
+        let card = {id: task, title: ($task | lines | get -o 0 | default 'records'), size: '', kind: '', round: 1, summary: $summary}
+        let devs = ($eligible | each {|c| {name: $c.name, description: $"($c.description) \(($c.verb), ($c.domain)\)"} } | append {name: none, description: 'when none of the others fits the task'})
+        let r = (ask-dispatcher [$card] $devs --contracts $dir --purpose $picker --tag 'ai-task pick')
+        if $r.contract in ['' none] { error make {msg: $"no contract fits \(($r.reason | default -e $r.error)\). Here: ($eligible | get name | str join ', ')"} }
+        $eligible | where name == $r.contract | first | insert reason $r.reason
     }
     print -e $"(ansi grey)contract: ($chosen.name) \(($chosen.verb), from ($chosen.from)\): ($chosen.reason)(ansi reset)"
     if $pick { return ($chosen | select name verb from reason) }
     if $chosen.verb == 'Decide' {
-        $records | ai-contract-decide $chosen.path
+        $records | ai-contract-decide $chosen.path --dir $dir
     } else if $chosen.verb == 'Enrich' {
-        $records | ai-contract-ask $chosen.path --purpose $purpose --max-tokens $max_tokens
+        $records | ai-contract-ask $chosen.path --dir $dir --purpose $purpose --max-tokens $max_tokens
     } else {
-        (ai-code $task --contract $chosen.path --dir $project --files $files --steps $steps --purpose $purpose --max-turns $max_turns --allow-run=$allow_run)
+        (ai-code $task --contract $chosen.path --contracts $dir --dir $project --files $files --steps $steps --purpose $purpose --max-turns $max_turns --allow-run=$allow_run)
     }
 }

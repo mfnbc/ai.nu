@@ -70,7 +70,7 @@ Tasks can wait as cards in the project, `board/T001.md` each (kept in git), and 
 
 ```nu
 ai-board-add 'middle: the median of a list' "<the brief>" --size S --files [stats.nu] --check "<Nushell that fails when it is wrong>"
-ai-work --purpose reasoner --allow-run -n 3   # takes three cards in turn; --choose lets the model pick
+ai-work --purpose reasoner --allow-run -n 3   # takes three cards in turn; --choose: see Roles
 ai-board-show                                 # by status; ai-board-card T001 for one card with its log
 ai-board-accept T001                          # after its proposals are applied (mv) or deleted
 ai-board-return T001 "<what is still wrong>"  # the next session starts from this line and its earlier proposals
@@ -90,6 +90,19 @@ ai-board-return T001 "<what is still wrong>"  # the next session starts from thi
 - A killed worker's card is freed by the next `ai-work`, or by `ai-board-release`. Its proposals stay in the project,
   unlisted: `ai-code-proposals`.
 - Only the reviewer accepts and applies. Neither the worker nor the model has a way to.
+
+### Roles
+
+- Planner: `ai-plan "<goal>" -d <project>` adds `proposed` cards. Read each, edit its file if need be, then
+  `ai-board-accept` it; delete the file to refuse it.
+- Dispatcher: `ai-work --choose` picks the next card, and the contract of a card that names none; `ai-task` picks the
+  contract of a single task.
+- Developer: the card's `contract`, the project's own or ai.nu's.
+- Reviewer: me.
+
+A project complies when its developer contract (`<project>/contracts/`) extends `worker`, its facts are in `AGENTS.md`,
+its checks are in `.ai-code-checks.nuon`, and `ai-contract-lint` shows no error. The format, and where a rule goes:
+[contracts/README.md](../../../ai/data/contracts/README.md).
 
 ## Review
 
@@ -117,8 +130,8 @@ report in its order: security, correctness, maintainability, performance.
 - Where nushell-pro already says it, don't add a Lesson; point the coder at the standard. Lessons are for what the
   standard doesn't cover, or what the coder keeps missing anyway.
 
-- A mistake it makes twice becomes a rule in the Lessons section of `ai/data/contracts/nu_developer.toml`.
-  Raise `version`, and record the change below.
+- A mistake it makes twice goes to `nu-check`'s lint table when a pattern can detect it, otherwise to the contract's
+  `prompt.lessons` (raise `version`, and record the change below). A project's facts go to its `AGENTS.md`.
 - A mistake caused by out-of-date documentation: rebuild the corpus (`ai-rag-nushell`, after a Nushell upgrade or
   a docs change). Only changed passages are embedded again.
 - If it doesn't search before using a command it got wrong, the fix is in the contract's workflow, not in my review.

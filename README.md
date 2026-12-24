@@ -73,14 +73,31 @@ ai-embed
 
 Task board (a project's `board/`, one Markdown card per task) worked on by a local model, reviewed by you
 ```nushell
+ai-plan 'the goal' --files [a.nu]   # the model reads the project and adds proposed cards; ai-board-accept makes one ready
 ai-board-add 'title' 'what to do' --files [a.nu] --check 'use a.nu *; if (f) != 1 { exit 1 }'
 ai-board-add 'rust card' 'what to do' --contract nu-plugin-developer   # a card may name its own contract
 ai-work --allow-run          # take the next card and run ai-code on it; a card's contract stands in for --contract
+ai-work --choose             # the model picks the card, and the contract of one that names none
 ai-board-show
 ai-board-card T001
 ai-board-accept T001         # or: ai-board-return T001 'why'
 ai-board-release             # free the cards of workers that died
 ```
+
+### Roles and contracts
+
+The planner (`ai-plan`) proposes cards, the dispatcher (`ai-work --choose`, `ai-task`) says which is next and who takes it,
+a developer (`ai-work`, `ai-code`) returns a patch, and the reviewer, you, accepts or returns it. Each of the first three
+is a contract: [ai/data/contracts/README.md](ai/data/contracts/README.md) has the roles, the format, and where a rule goes.
+
+A project complies when:
+
+- its developer contract, in `<project>/contracts/`, has `extends = "worker"` (or a developer that extends it);
+- its names, layout and decisions are in its `AGENTS.md`, not in the contract;
+- its checks are in `.ai-code-checks.nuon`;
+- `ai-contract-lint` shows no error.
+
+`ai-code`, `ai-work`, `ai-plan` and `ai-task` find its contracts by themselves; `$env.AI_CONTRACTS` names another directory.
 
 ## Getting Started
 

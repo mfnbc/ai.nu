@@ -255,7 +255,8 @@ export def ai-board-hand-in [id: string, note: string, --dir(-d): path] {
 }
 
 # Split a card into smaller ones: parts is a table {title, body, size, files?}. The parts are proposed, for a reviewer to
-# accept; the card waits for them (blocked, `after` their ids). Without files of its own a part gets the card's.
+# accept; the card waits for them (blocked, `after` their ids). A part has the card's kind and contract, and its files when
+# it names none.
 export def ai-board-split [id: string, parts: table, --by: string = 'reviewer', --dir(-d): path] {
     let board = (board-dir $dir)
     let card = (read-card $board $id)
@@ -272,7 +273,7 @@ export def ai-board-split [id: string, parts: table, --by: string = 'reviewer', 
         if (read-card $board $id).status != ready { unclaim $board $id; fail $"($id) was taken just now" }
     }
     let ids = ($parts | each {|p|
-        (ai-board-add $p.title $p.body --dir $dir --size ($p.size? | default S) --kind $card.kind --parent $id --by $by --status proposed
+        (ai-board-add $p.title $p.body --dir $dir --size ($p.size? | default S) --kind $card.kind --contract $card.contract --parent $id --by $by --status proposed
             --files (if ($p.files? | default [] | is-empty) { $card.files } else { $p.files })).id })
     let card = (logged ($card | update status blocked | update by '' | update after $ids) $by $"split into ($ids | str join ', '), proposed: waits for them")
     write-card $board $card
@@ -282,7 +283,7 @@ export def ai-board-split [id: string, parts: table, --by: string = 'reviewer', 
 
 # Accept: a card in review is done, a proposed card is ready. For a reviewer: not possible inside a model's session.
 export def ai-board-accept [id: string, --by: string = 'reviewer', --dir(-d): path] {
-    if ($env.AI_BOARD_CARD? | default '') != '' { fail 'only a reviewer accepts a card, not the session working on one' }
+    if ($env.AI_BOARD_CARD? | default '') != '' or ($env.AI_BOARD_PLAN? | default '') != '' { fail 'only a reviewer accepts a card, not the session working on one or planning' }
     let board = (board-dir $dir)
     let card = (read-card $board $id)
     let to = (match $card.status { review => 'done', proposed => 'ready', _ => { fail $"($id) is ($card.status): only a card in review \(-> done) or a proposed one \(-> ready) can be accepted" } })

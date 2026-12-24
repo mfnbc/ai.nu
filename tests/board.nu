@@ -35,10 +35,10 @@ def test2 [] {
 def test3 [] {
     let d = (project)
     ai-board-add 'one' 'b' --dir $d | ignore
-    ai-board-add 'two' 'b' --dir $d --files [x.nu] --kind docs | ignore
+    ai-board-add 'two' 'b' --dir $d --files [x.nu] --kind docs --contract rust-developer | ignore
     let c = (ai-board-split T002 [[title body size]; [p1 b1 S] [p2 b2 M]] --dir $d)
     assert equal ($c | select status after) {status: blocked, after: [T003 T004]}
-    assert equal (ai-board-card T003 --dir $d | select status parent files kind) {status: proposed, parent: T002, files: [x.nu], kind: docs}
+    assert equal (ai-board-card T003 --dir $d | select status parent files kind contract) {status: proposed, parent: T002, files: [x.nu], kind: docs, contract: rust-developer}
     assert equal (ai-board-next --dir $d | get id) [T001]
     for id in [T003 T004] {
         ai-board-accept $id --dir $d | ignore; ai-board-take $id --dir $d | ignore
@@ -153,7 +153,9 @@ def test8 [] {
     said split (do $tool board_split {parts: [{title: a, body: b, size: S} {title: c, body: d, size: S, files: [c.nu]}]})
     said 'hand in after' (do $tool board_hand_in {done: x, measured: y, unfinished: nothing})
     said 'accept from a session' (fails { ai-board-accept T003 --dir $d })
-    assert equal ($env.AI_TOOLS | columns | where {|t| $t starts-with 'board_' }) [board_list board_card board_split board_hand_in]
+    assert equal ($env.AI_TOOLS | columns | where {|t| $t starts-with 'board_' }) [board_list board_card board_split board_add board_hand_in]
+    said 'add from a card session' (do $tool board_add {title: a, body: b, size: S, kind: code})
+    assert equal (ai-board --dir $d | length) 4
 }
 
 def test9 [] {
@@ -185,9 +187,34 @@ def test10 [] {
     said 'contract survives add, show and a status change' ok
 }
 
+def test11 [] {
+    let d = (project)
+    ai-board-add 'here already' 'b' --dir $d --status proposed | ignore
+    $env.AI_CODE_DIR = $d
+    $env.AI_BOARD_PLAN = 'nu-developer godot-developer'
+    let tool = {|name, args| do ($env.AI_TOOLS | get $name | get handler) $args {} }
+    assert equal (do $tool board_list {}) 'T001 proposed M code: here already'
+    let card = {title: 'write the reader', body: 'the brief', size: S, kind: code}
+    let r = (do $tool board_add ($card | merge {files: [a.nu], check: 'exit 0', contract: godot-developer}))
+    said add $r
+    assert ($r has T002)
+    # a list written as text, and one id for a list; the card before it was added in this session
+    do $tool board_add ($card | merge {title: 'use it', files: '["b.nu", "c.nu"]', after: T002}) | ignore
+    assert equal (ai-board-card T002 --dir $d | select status files check contract) {status: proposed, files: [a.nu], check: 'exit 0', contract: godot-developer}
+    assert equal (ai-board-card T003 --dir $d | select status files after contract) {status: proposed, files: [b.nu c.nu], after: [T002], contract: ''}
+    assert equal (ai-board-next --dir $d) []
+    said 'same title' (do $tool board_add $card)
+    said 'unknown developer' (do $tool board_add ($card | merge {title: x, contract: nobody}))
+    said 'unknown card' (do $tool board_add ($card | merge {title: x, after: [T099]}))
+    said 'no body' (do $tool board_add ($card | merge {title: x, body: ' '}))
+    assert equal (ai-board --dir $d | length) 3
+    said 'accept from a plan' (fails { ai-board-accept T002 --dir $d })
+}
+
 def main [] {
     # the session's own card must not make ai-board-accept refuse in the tests
     $env.AI_BOARD_CARD = ''
+    $env.AI_BOARD_PLAN = ''
     let tests = [
         [name run];
         ['1 next shows what may be taken' {|| test1 }]
@@ -200,6 +227,7 @@ def main [] {
         ["8 the model's tools" {|| test8 }]
         ['9 done only with its proposals settled' {|| test9 }]
         ['10 a card names its contract' {|| test10 }]
+        ['11 the planner adds cards' {|| test11 }]
     ]
     for t in $tests { print $t.name; do $t.run }
     print $"($tests | length) passed"

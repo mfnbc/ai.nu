@@ -1,8 +1,9 @@
-# The worker of the task board (board.nu): takes a card, runs ai-code on it, puts what came of it on the card. It never
-# accepts a card and never applies a proposal: both are the reviewer's.
+# The task board's sessions (board.nu). ai-plan: the planner reads the project and adds proposed cards. ai-work: takes a
+# card, runs ai-code on it, puts what came of it on the card. Neither accepts a card or applies a proposal: both are the
+# reviewer's.
 use board.nu *
 use code.nu [ai-code]
-use contract.nu [ai-ask-batch ai-json]
+use dispatch.nu [ask-dispatcher developers project-contracts]
 use data/tools/scratch.nu [proposal-scratch]
 
 def cut [n: int] { let t = $in; if ($t | str length -g) > $n { $"($t | str substring -g 0..<$n)…" } else { $t } }
@@ -16,18 +17,17 @@ def shares-files [card: record, others: list] {
             $card.files | append $card.proposals | any {|f| $f in $theirs } }
 }
 
-# The model picks one of the cards; {id, reason}. When it gives no usable answer, the first card.
-def choose [cards: list, purpose: string] {
-    let list = ($cards | each {|c| $"($c.id) \(size ($c.size), ($c.kind), round ($c.rounds + 1)): ($c.title)\n    ($c.body | split row "\n## Log\n" | first | str replace -ra '\s+' ' ' | cut 300)" } | str join "\n")
-    let schema = {type: object, properties: {reason: {type: string}, id: {type: string, enum: ($cards | get id)}}, required: [reason id], additionalProperties: false}
-    let a = ([{system: "You choose your next task from a board. Take the one you can finish and check best in one short session. Answer with JSON: {\"reason\": one sentence, \"id\": the card's id}.",
-               user: $"The cards that may be taken:\n($list)", tag: 'ai-work choose', schema: $schema}] | ai-ask-batch --purpose $purpose --max-tokens 1500 | first)
-    let r = ($a.content | ai-json)
-    if ($r.id? | default '') in ($cards | get id) { {id: $r.id, reason: ($r.reason? | default '')} } else { {id: $cards.0.id, reason: 'no usable choice from the model: the first card'} }
+# The dispatcher picks one of the cards and who takes it: {id, contract, reason}. When it gives no usable answer, the
+# first card, and '' for the contract.
+def choose [cards: list, purpose: string, contracts: path] {
+    let list = ($cards | each {|c| {id: $c.id, title: $c.title, size: $c.size, kind: $c.kind, round: ($c.rounds + 1),
+        summary: ($c.body | split row "\n## Log\n" | first | str replace -ra '\s+' ' ' | str trim | cut 300)} })
+    let a = (ask-dispatcher $list (developers $contracts) --contracts $contracts --purpose $purpose --tag 'ai-work choose')
+    if $a.card != '' { {id: $a.card, contract: $a.contract, reason: $a.reason} } else { {id: $cards.0.id, contract: '', reason: 'no usable choice from the model: the first card'} }
 }
 
-# The next card, taken for this process; null when there is none left to take.
-def take-next [root: path, tried: list<string>, purpose: string, choose: bool, quiet: bool] {
+# The next card, taken for this process, with the contract it is to be done under; null when there is none left to take.
+def take-next [root: path, tried: list<string>, purpose: string, contract: string, contracts: path, choose: bool, quiet: bool] {
     loop {
         let all = (ai-board --dir $root --full)
         let ready = (ai-board-next --dir $root --full | where {|c| $c.id not-in $tried })
@@ -36,7 +36,8 @@ def take-next [root: path, tried: list<string>, purpose: string, choose: bool, q
             if ($ready | is-not-empty) and not $quiet { print -e $"($ready | get id | str join ', '): ready, but another card that is being done or reviewed has proposals for the same files" }
             return null
         }
-        let pick = (if $choose and ($free | length) > 1 { choose $free $purpose } else { {id: $free.0.id, reason: ''} })
+        # one card alone still needs a developer when it names none
+        let pick = (if $choose and (($free | length) > 1 or $free.0.contract == '') { choose $free $purpose $contracts } else { {id: $free.0.id, contract: '', reason: ''} })
         # another worker may have been faster: then look again
         let card = (try { ai-board-take $pick.id --by $"ai-work ($purpose)" --pid $nu.pid --dir $root } catch { null })
         if $card == null { sleep (random int 50..300 | into duration --unit ms); continue }
@@ -44,7 +45,10 @@ def take-next [root: path, tried: list<string>, purpose: string, choose: bool, q
         # so at least one sees the other and steps back
         let clash = (shares-files $card (ai-board --dir $root --full | where status == doing))
         if ($clash | is-empty) {
-            return (if $pick.reason == '' { $card } else { ai-board-log $card.id $"chosen: ($pick.reason)" --by $card.by --dir $root })
+            # the card's own contract, else the dispatcher's choice, else --contract
+            let contract = ([$card.contract $pick.contract $contract] | where {|c| $c != '' } | first)
+            let card = (if $pick.reason == '' { $card } else { ai-board-log $card.id $"chosen, for ($contract): ($pick.reason)" --by $card.by --dir $root })
+            return ($card | update contract $contract)
         }
         ai-board-return $card.id $"($clash | get id | str join ', ') was taken at the same moment and starts from the same files" --by $card.by --no-round --dir $root
         sleep (random int 200..2000 | into duration --unit ms)
@@ -85,17 +89,18 @@ def run-check [root: path, check: string, proposals: list<string>, limit: durati
     {ok: ($r.exit_code == 0), text: $"($how), ($proposals | length) proposal\(s) applied: ($last)"}
 }
 
-# Work on the board's cards with the local model: take the next card (--choose: the model picks), run ai-code on it, and
+# Work on the board's cards with the local model: take the next card (--choose: the dispatcher picks), run ai-code on it, and
 # put the result on the card, with its check run. A card that names a contract (--contract on ai-board-add) is run with
-# that contract in place of this command's --contract. A session that finished goes to review; one whose turns ran out goes back
+# that one; for the others --choose picks one too, and without it they get --contract. A session that finished goes to review; one whose turns ran out goes back
 # to ready, a round more, with its closing account for the next session to start from and its proposals kept. One row per card: {card, title, outcome, check, proposals, turns, log}. Several
 # workers may run on one board. First it frees the cards of workers that died.
 export def ai-work [
     --dir(-d): path              # the project whose board it is (default: the current directory)
     --purpose(-u): string = 'reasoner'
     --contract(-c): string = 'nu-developer'   # the contract for cards that do not name one of their own
+    --contracts: string          # the project's contracts (default: $env.AI_CONTRACTS, else <project>/contracts); ai.nu's are found after them
     --max-cards(-n): int = 1     # stop after this many cards
-    --choose                     # the model picks among the cards that may be taken
+    --choose                     # the dispatcher picks among the cards that may be taken, and the contract of one that names none
     --allow-run                  # as for ai-code: the model may run its proposals in a copy; the card's check is then run after each
     --max-turns: int
     --no-think
@@ -103,11 +108,12 @@ export def ai-work [
     --quiet(-q)
 ] {
     let root = ($dir | default (pwd) | path expand)
+    let contracts = (project-contracts $root $contracts)
     let freed = (ai-board-release --dir $root | where released)
     if ($freed | is-not-empty) and not $quiet { print -e $"freed, their workers were gone: ($freed | get id | str join ', ')" }
     mut rows = []
     while ($rows | length) < $max_cards {
-        let card = (take-next $root ($rows | each {|r| $r.card }) $purpose $choose $quiet)
+        let card = (take-next $root ($rows | each {|r| $r.card }) $purpose $contract $contracts $choose $quiet)
         if $card == null { break }
         let id = $card.id
         if not $quiet { print -e $"(ansi cyan)($id) ($card.title)(ansi reset)" }
@@ -116,11 +122,9 @@ export def ai-work [
         let files = ($card.files | append $waiting | uniq | each {|f| if $f in $waiting { $"($f).proposed" } else { $f } }
             | where {|f| ($root | path join $f | path type) != dir })
         let try_code = (if $allow_run and $card.check != '' { $card.check })
-        # a card may name its own contract, which then stands in for --contract
-        let contract = (if ($card.contract? | default '') != '' { $card.contract } else { $contract })
         let r = (try {
-            with-env {AI_BOARD_CARD: $id} {
-                (ai-code (card-task $card ($try_code != null)) --dir $root --files $files --purpose $purpose --contract $contract --start-from $waiting --analysis=($card.kind == analysis)
+            with-env {AI_BOARD_CARD: $id, AI_BOARD_PLAN: ''} {
+                (ai-code (card-task $card ($try_code != null)) --dir $root --files $files --purpose $purpose --contract $card.contract --contracts $contracts --start-from $waiting --analysis=($card.kind == analysis)
                     --max-turns $max_turns --allow-run=$allow_run --try $try_code --no-think=$no_think --quiet=$quiet)
             }
         } catch {|e| {error: $e.msg} })
@@ -160,4 +164,27 @@ export def ai-work [
         }
     }
     $rows
+}
+
+# Plan a goal: the `planner` contract reads the project and adds cards to its board, all `proposed`: ai-board-accept
+# makes one ready, deleting its file refuses it. Returns {cards, finished, answer, log}; finished is false when the turns
+# ran out, so the plan may lack cards.
+export def ai-plan [
+    goal: string
+    --dir(-d): path              # the project (default: the current directory)
+    --files(-f): list<string> = []   # files to put in front of the planner
+    --purpose(-u): string = 'reasoner'
+    --max-turns: int
+    --allow-run                  # as for ai-code
+] {
+    let root = ($dir | default (pwd) | path expand)
+    let contracts = (project-contracts $root)
+    let devs = (developers $contracts)
+    let task = $"($goal)\n\nThe developers a card's `contract` may name:\n($devs | each {|d| $'- ($d.name): ($d.description)' } | str join (char newline))"
+    # AI_BOARD_PLAN offers the planner's tools, and holds the names board_add accepts
+    let r = (with-env {AI_BOARD_PLAN: ($devs | get name | str join ' '), AI_BOARD_CARD: ''} {
+        ai-code $task --dir $root --files $files --purpose $purpose --contract planner --contracts $contracts --max-turns $max_turns --allow-run=$allow_run
+    })
+    let ids = (open $r.log | get tools | where tool == board_add | get result | parse --regex '^Added (?<id>T\d+)' | get id)
+    {cards: (ai-board --dir $root --full | where id in $ids | reject body), finished: $r.finished, answer: $r.answer, log: $r.log}
 }
