@@ -42,6 +42,7 @@ const LINT = [
     [has-command '\|\s*has\s' '`has` is an operator between two values: `$list has $x`']
     [uniq-by-closure '\buniq-by\s+\{' '`uniq-by` takes column names: add the key as a column first']
     [path-self '^(?!.*\bconst\b).*\bpath self\b' '`path self` runs only at parse time: `const HERE = (path self x)` at module level, then $HERE']
+    [number-hex '\binto string\b[^|;]*\s--(?:hex|radix)\b' 'a number in hex: `1604 | format number | get upperhex` is 0x644; a letter from its code point: `char --integer 0x644`']
     [msgpack-twice '\bto msgpackz?\b[^|]*\|\s*save\b(?!.*\s(?:--raw|-\w*r))' '`save` encodes by the extension: pipe the data itself into `save x.msgpackz`']
 ]
 

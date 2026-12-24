@@ -15,6 +15,8 @@ const CASES = [
     [has-command '$list | has $x' 'where ($list has $x)']
     [uniq-by-closure '$rows | uniq-by {|r| $r.a }' '$rows | uniq-by a b']
     [path-self 'def f [] { open (path self x.nuon) }' 'const X = (path self x.nuon)']
+    [number-hex '$n | into string --radix 16' '$n | format number | get upperhex']
+    [number-hex '$n | into string --hex' '$n | into string | str length']
     [msgpack-twice '$d | to msgpackz | save -f x.msgpackz' '$d | save -f x.msgpackz']
     [msgpack-twice '$d | to msgpack | save x.msgpack' '$d | to msgpack | save -f --raw x.bin']
 ]
