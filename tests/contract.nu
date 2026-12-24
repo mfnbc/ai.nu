@@ -201,6 +201,17 @@ def test7 [] {
     assert not ($d | path join x.toml | path exists)
 }
 
+# A contract that names a tool ai.nu does not have stops ai-code before a model is asked.
+def test8 [] {
+    let root = (mktemp -d --suffix .ai-code-contract-test)
+    mkdir ($root | path join contracts)
+    ['[metadata]' 'name = "broken"' 'version = 1' 'description = "x"' '[action]' 'verb = "Enact"' 'tools = ["read_file", "no_such_tool"]' '[prompt]' 'system = "x"']
+        | str join "\n" | save ($root | path join contracts broken.toml)
+    let said = (try { ai-code 'x' -d $root -c broken; '' } catch {|e| $e.msg })
+    rm -r $root
+    if $said !~ 'no tool no_such_tool' { error make {msg: $"a missing tool must stop the session: ($said)"} }
+}
+
 def main [] {
     let tests = [
         [name run];
@@ -211,6 +222,7 @@ def main [] {
         ['5 the check knows the types' {|| test5 }]
         ['6 lint' {|| test6 }]
         ['7 new' {|| test7 }]
+        ['8 a missing tool' {|| test8 }]
     ]
     for t in $tests { print $t.name; do $t.run }
     print $"($tests | length) passed"

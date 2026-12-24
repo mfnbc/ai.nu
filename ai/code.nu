@@ -312,7 +312,10 @@ export def ai-code [
     let first = if $n == 0 { $"Task: ($task)" } else {
         $"Goal: ($task)\n\nThis is built a step at a time. Do only the current step: propose it, try it, and when it works answer briefly with what works and what you learned. The next step follows your answer.\n\nStep 1 of ($n): ($steps | first)" }
     let opening = ([$"Working directory: ($root)"] | append (if $analysis { [$ANALYSIS] } else { [] }) | append $first | append (if $shown != '' { [$"Files:\n\n($shown)"] } else { [] }) | str join "\n\n")
-    let fns = ($tools | each {|t| $env.AI_TOOLS | get -o $t | get -o schema | if $in == null { null } else { {type: function, function: ($in | select name description parameters)} } } | compact)
+    # a tool that is named and not there would be missing without a word: 43 Godot sessions never compiled their code
+    let absent = ($tools | where {|t| ($env.AI_TOOLS | get -o $t) == null })
+    if ($absent | is-not-empty) { error make {msg: $"contract ($c.metadata.name): no tool ($absent | str join ', ')"} }
+    let fns = ($tools | each {|t| {type: function, function: ($env.AI_TOOLS | get $t | get schema | select name description parameters)} })
     let log = if $resume != null { $resume | path expand } else {
         mkdir (log-dir); (log-dir) | path join $"($start | format date '%Y%m%d-%H%M%S')-($task | str replace -ra '[^A-Za-z0-9]+' '-' | str substring 0..<40).nuon" }
     mut req = if $resume != null {

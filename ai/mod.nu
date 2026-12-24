@@ -9,6 +9,7 @@ export-env {
     use data/tools/clipboard.nu
     use data/tools/nushell.nu
     use data/tools/rust.nu
+    use data/tools/godot.nu
     use data/tools/project.nu
     use data/tools/board.nu
     $env.AI_CONFIG = {
