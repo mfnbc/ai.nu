@@ -115,8 +115,8 @@ export def ai-contract-list [--dir: string] {
     $dirs | each {|d| glob ($d | path join '*.toml') | each {|p|
         # verb and domain may be the parent's; a contract whose parent is missing is still listed (ai-contract-lint says why)
         let c = try { resolve-contract $p $dirs } catch { open $p }
-        {name: $c.metadata.name, version: $c.metadata.version, verb: ($c.action?.verb? | default ''), domain: ($c.role?.domain? | default ''),
-         description: $c.metadata.description, from: (if $d == $BUILTIN { 'ai.nu' } else { $d }), path: $p}
+        {name: ($c.metadata?.name? | default ($p | path parse | get stem)), version: ($c.metadata?.version? | default ''), verb: ($c.action?.verb? | default ''), domain: ($c.role?.domain? | default ''),
+         description: ($c.metadata?.description? | default ''), from: (if $d == $BUILTIN { 'ai.nu' } else { $d }), path: $p}
     } } | flatten | uniq-by name
 }
 
