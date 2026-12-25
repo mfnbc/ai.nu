@@ -9,7 +9,7 @@ A contract is a TOML file: who the model is, what it may do, the shape of what i
 |---|---|---|---|
 | Planner | `planner` | Investigate | a goal → proposed cards (`ai-plan`) |
 | Dispatcher | `dispatcher` | Enrich | ready cards and developers → the next card and who takes it (`ai-work --choose`, `ai-task`) |
-| Developer | `worker`, and those that extend it (a project's own); `nu-developer` and `nu-plugin-developer`, still whole contracts of their own | Enact | a card → a patch for review (`ai-work`, `ai-code`) |
+| Developer | `worker`, and those that extend it: `nu-developer`, `nu-plugin-developer`, a project's own | Enact | a card → a patch for review (`ai-work`, `ai-code`) |
 | Reviewer | a person or a stronger model; no contract | | a patch → merged or returned |
 
 Without `--choose` no model dispatches: the smallest ready card goes first, to the contract it names.
