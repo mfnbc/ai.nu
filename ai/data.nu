@@ -282,42 +282,65 @@ export def messages [
 ] {
     let s = $"
     with recursive ss as \(
-        select id, parent_id, offset, ($num) as os from sessions
+        select id, parent_id, offset, 0 as level, ($num) as os from sessions
         where id = ($env.AI_SESSION)
         union all
-        select s.id, s.parent_id, s.offset, ss.offset as os from sessions as s
+        select s.id, s.parent_id, s.offset, ss.level + 1, ss.offset as os from sessions as s
         join ss on ss.parent_id = s.id
-    \), w as \(
-        select ss.id as session_id, m.role, m.content, m.tool_calls, m.created,
-            ss.os,
-            rank\(\) over \(partition by ss.id order by m.created\) as rk
+    \), msg as \(
+        select m.role, m.content, m.tool_calls, m.created,
+            rank\(\) over \(partition by ss.id order by m.created\) as prk,
+            ss.level, ss.os
         from messages as m join ss on m.session_id = ss.id
-        where m.tag = '' order by m.created desc
-    \), r as materialized \(
-        select session_id, role, content, tool_calls, created
-        from w where os >= rk limit ($num)
-    \) select * from r order by created
+        where m.tag = ''
+    \), kept as \(
+        select role, content, tool_calls, created
+        from msg
+        where level = 0 or prk <= os
+    \) select role, content, tool_calls, created from kept order by created
     "
     if $sql { return $s }
-    # When the quantity exceeds the num, it will not be possible to obtain the subsequent data.
-    # First retrieve the specified number in reverse order, and then reverse it.
     let o = sqlx $s
-    # Clear unpaired `tool_calls` from the history
-    mut c = 0
+    if ($o | is-empty) { return [] }
+    # Take the latest N messages, then cut to start at a user message.
+    let cut = $o | last $num
+    let users = $cut | enumerate | where {|e| $e.item.role == 'user' }
+    let si = if ($users | is-empty) {
+        # No user message in the latest N: start at the last user message before them.
+        let before_len = ($o | length) - ($cut | length)
+        let before = $o | take $before_len
+        let prior_users = $before | enumerate | where {|e| $e.item.role == 'user' }
+        if ($prior_users | is-empty) {
+            0
+        } else {
+            $prior_users | last | get -o index
+        }
+    } else {
+        ($o | length) - ($cut | length) + ($users | get -o 0.index)
+    }
+    let o = $o | skip $si
+    # Clear unpaired tool_calls: a call is kept when the next row is a tool
+    # result; every tool row that follows a kept call is kept too.
     mut r = []
+    mut c = 0
     while $c < ($o | length) {
         let i = $o | get $c
         if ($i.tool_calls | is-not-empty) {
-            # `get -o` for tail unpaired `tool_calls`
             let n = $o | get -o ($c + 1)
-            if ($n.tool_calls? | is-not-empty) {
-                $r ++= [$i $n]
+            if ($n.role? == 'tool') {
+                $r ++= [$i]
+                $c += 1
+                while $c < ($o | length) and ($o | get $c).role == 'tool' {
+                    $r ++= [($o | get $c)]
+                    $c += 1
+                }
+            } else {
+                $c += 1
             }
-            $c += 1
         } else {
             $r ++= [$i]
+            $c += 1
         }
-        $c += 1
     }
     $r
 }
