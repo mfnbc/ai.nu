@@ -581,7 +581,10 @@ export def ai-task [
     let piped = ($records != null)
     if not $piped and $task == '' { error make {msg: "a task in words, or records piped in"} }
     let dir = (project-contracts ($project | default (pwd)) $dir)
-    let eligible = (ai-contract-list --dir $dir | where name not-in [planner dispatcher] | where {|c| if $piped { $c.verb in [Enrich Decide] } else { $c.verb in [Investigate Enact] } })
+    # an abstract contract is only extended, never asked: it is not among those that can take this input
+    let eligible = (ai-contract-list --dir $dir
+        | where name not-in [planner dispatcher]
+        | where {|c| not $c.abstract and if $piped { $c.verb in [Enrich Decide] } else { $c.verb in [Investigate Enact] } })
     if ($eligible | is-empty) { error make {msg: $"no contract here takes (if $piped { 'records' } else { 'a task in words' })"} }
     let chosen = if $contract != null {
         let c = ($eligible | where name == $contract | get -o 0)

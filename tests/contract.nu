@@ -229,6 +229,9 @@ def test9 [] {
     assert equal (do $lint empty) ['Enrich without schema.fill']
     # metadata is not inherited: a child of an abstract contract is judged as one written whole
     assert equal (ai-contract-load child --dir $d | get metadata.abstract? | default null) null
+    # the list says which are abstract, from the contract's own metadata
+    let listed = (ai-contract-list --dir $d | where name in [abstract child] | select name abstract | sort-by name)
+    assert equal $listed [[name abstract]; [abstract true] [child false]]
     let refused = (fails { [{a: 1}] | ai-contract-ask abstract --dir $d })
     said 'ask' $refused
     assert ($refused has 'contract abstract is abstract: ask one that extends it')

@@ -10,7 +10,7 @@ export def project-contracts [root: path, given?: string] {
 
 # The contracts that take a card: {name, description}.
 export def developers [contracts: path] {
-    ai-contract-list --dir $contracts | where verb == Enact | select name description
+    ai-contract-list --dir $contracts | where {|c| $c.verb == Enact and not $c.abstract } | select name description
 }
 
 # Ask the `dispatcher` contract. cards: a table {id, title, size, kind, round, summary}; developers: {name, description}.

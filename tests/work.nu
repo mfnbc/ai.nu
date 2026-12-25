@@ -207,6 +207,11 @@ def main [] {
     said none (do $pick '{"reason": "it is a poem", "card": "task", "contract": "none"}')
     assert ((do $pick '{"reason": "it is a poem", "card": "task", "contract": "none"}') has 'no contract fits (it is a poem)')
     assert ((do $pick 'hm') has 'no contract fits')
+    # an abstract contract is only extended, never asked: ai-task leaves it out of eligible, named or chosen
+    "[metadata]\nname = 'abstract'\nversion = 1\ndescription = 'only extended'\nabstract = true\n[action]\nverb = 'Enact'\ntools = ['read_file']\n[prompt]\nsystem = 'x'\n" | save ($far | path join abstract.toml)
+    let named = (do $run_in real $e "try { ai-task 'move the player' --dir '($far)' --contract abstract --pick } catch {|e| $e.msg }")
+    said 'named abstract' $named
+    assert ($named has 'cannot take')
 
     print 'split, analysis, a broken server'
     let d = (do $project)
