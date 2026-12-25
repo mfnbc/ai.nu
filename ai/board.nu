@@ -79,7 +79,7 @@ def logged [card: record, who: string, event: string] {
 
 # What tells a process from a later one with the same number: this boot and the process's start tick. '' when it is gone
 # (or a zombie).
-def process-start [pid: int] {
+export def process-start [pid: int] {
     let stat = (try { open --raw $"/proc/($pid)/stat" | into string } catch { return '' })
     let f = ($stat | str replace -r '(?s)^.*\) ' '' | split row ' ')
     if $f.0 == Z { '' } else { $"(open --raw /proc/sys/kernel/random/boot_id | str trim):($f.19)" }

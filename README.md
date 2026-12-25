@@ -84,6 +84,20 @@ ai-board-accept T001         # or: ai-board-return T001 'why'
 ai-board-release             # free the cards of workers that died
 ```
 
+### Taking turns on a server
+
+A local server answers one request at a time. Projects that share one take turns, as on a token ring: each waits for its
+turn, holds the server for one whole job, and passes it on to the next waiting project by name. Name the server as its
+provider is named, so that every project means the same one.
+
+```nushell
+ai-turn lan-small {|| ai-work --allow-run }   # waits, runs the job, returns its value; --project defaults to the directory's name
+ai-turns                                      # who holds each server, since when, and who waits
+```
+
+A turn within a turn runs at once, and the turn of a program that died is passed on. Nothing takes a turn by itself yet:
+a call made outside `ai-turn` does not wait.
+
 ### Roles and contracts
 
 The planner (`ai-plan`) proposes cards, the dispatcher (`ai-work --choose`, `ai-task`) says which is next and who takes it,

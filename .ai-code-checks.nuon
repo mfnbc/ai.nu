@@ -1,4 +1,4 @@
 # Checks a model runs on its proposals (project_check): each runs in ai-code's scratch copy with the proposals applied.
 [
-  {name: "tests", description: "Every test file of ai.nu against your proposals: name, passed or not, and what failed. Under two minutes.", run: "[contract board work proposals scratch nu_lint] | par-each {|t| let r = (^nu $\"tests/($t).nu\" | complete); {test: $t, ok: ($r.exit_code == 0), why: (if $r.exit_code == 0 { '' } else { $r.stderr | ansi strip | lines | where {|l| $l =~ '^ *(x|×|help:) ' } | first 4 | str join ' ' })} } | to nuon", timeout: 400}
+  {name: "tests", description: "Every test file of ai.nu against your proposals: name, passed or not, and what failed. Under two minutes.", run: "[contract board work proposals scratch turn nu_lint] | par-each {|t| let r = (^nu $\"tests/($t).nu\" | complete); {test: $t, ok: ($r.exit_code == 0), why: (if $r.exit_code == 0 { '' } else { $r.stderr | ansi strip | lines | where {|l| $l =~ '^ *(x|×|help:) ' } | first 4 | str join ' ' })} } | to nuon", timeout: 400}
 ]
