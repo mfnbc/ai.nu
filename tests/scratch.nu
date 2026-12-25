@@ -3,6 +3,8 @@ use ../ai/data/tools/scratch.nu [proposal-scratch]
 use std/assert
 
 def main [] {
+    # a model runs this from inside its own session, whose proposal list is not the one tried here
+    $env.AI_CODE_SESSION = ''
     let root = (mktemp -d --suffix .ai-code-scratch-test)
     let p = ($root | path join project)
     mkdir ($p | path join library built deep)
