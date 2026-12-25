@@ -73,8 +73,8 @@ handler call. Worth reporting upstream or opening a PR against fj0r/ai.nu.
   included), `check_nu_syntax` (`nu --ide-check` diagnostics by line, plus command names that would run as missing
   externals), `find_files`, `read_file` (within `$env.AI_CODE_DIR`), `propose_edit`, `propose_write` (to
   `<path>.proposed`), `run_nu` (only when `$env.AI_CODE_ALLOW_RUN`).
-- `ai/code.nu`: `ai-rag-nushell` (the `nushell` corpus: every installed command's help, the book, cookbook, language
-  guide and two years of release notes from nushell.github.io), `ai-code` (a contract with tools as a loop: turn
+- `ai/corpora.nu`: `ai-rag-nushell` (the `nushell` corpus: every installed command's help, the book, cookbook, language
+  guide and two years of release notes from nushell.github.io). `ai/code.nu`: `ai-code` (a contract with tools as a loop: turn
   limit, tools run in order, the session saved and resumable with `--resume`), `ai-code-proposals`.
 - `ai/data/contracts/nu_developer.toml`: the coding contract (Enact), with a Lessons section kept by the reviewer.
 - `ai/contract.nu`: contracts may declare Investigate and Enact (run by ai-code); ai-contract-ask stays Enrich.
@@ -168,7 +168,7 @@ handler call. Worth reporting upstream or opening a PR against fj0r/ai.nu.
   and a terse task this is the quick mode: try, check, correct.
 - Godot coder (2026-12-18): `ai/data/tools/godot.nu` adds search_godot_docs, check_gd_syntax (the engine's `--check-only`
   on the scratch copy, then gdlint from `$nu.cache-dir/ai-code/gdtoolkit`) and run_godot (a test scene headless, frame
-  rate pinned); `ai-rag-godot` (ai/code.nu) builds the `godot` corpus from `godot --doctool` (the installed engine's
+  rate pinned); `ai-rag-godot` (ai/corpora.nu) builds the `godot` corpus from `godot --doctool` (the installed engine's
   signatures; this Arch build has no descriptions) and the GDScript guides of godot-docs; ai-code parse-checks every
   proposed .gd file after a turn that proposes. The contract itself is the project's: godot-remake/contracts/godot_developer.toml
   in Space-Vikings-Resurrected, used with `--contracts contracts -c godot-developer`.

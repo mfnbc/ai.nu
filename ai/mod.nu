@@ -50,6 +50,7 @@ export use call.nu *
 export use shortcut.nu *
 export use contract.nu *
 export use rag.nu *
+export use corpora.nu [ai-rag-nushell ai-rag-nu-plugin ai-rag-godot ai-standards-dir ai-standards-update]
 export use code.nu *
 export use board.nu *
 export use turn.nu *
