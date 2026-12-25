@@ -104,7 +104,10 @@ ai-turns                               # who holds each server, since when, and 
   waiting too; `--max-wait` does not touch the job.
 - The turn of a program that died is passed on, and Ctrl-C leaves the line.
 
-Nothing takes a turn by itself yet: a call made outside `ai-turn` does not wait.
+`ai-code` (and so `ai-task` and `ai-plan`) and `ai-work` take their turn by themselves: one session, or one card, is one
+turn, and a card's check runs after it is passed on. Both take `--max-wait` and `--no-turn`, and return `waited`.
+`ai-send`, the chat and `ai-ask-batch` do not wait, so that a person with one question never stands behind a job; put a
+long unattended batch in `ai-turn` yourself.
 
 ### Roles and contracts
 

@@ -12,6 +12,7 @@ use corpora.nu [standard-checkout]
 use data/tools/nushell.nu [nu-check]
 use data/tools/godot.nu [gd-check]
 use data/tools/scratch.nu [proposal-scratch]
+use turn.nu [ai-turn]
 
 # tools that only look things up: a run of turns using nothing else gets a note from the loop
 const LOOKUP_TOOLS = [search_nu_docs search_godot_docs nu_help find_files read_file]
@@ -59,13 +60,15 @@ def error-line [result: string] {
 def log-dir [] { $nu.data-dir | path join ai-code }
 
 # Ask a local model to write or change Nushell code, under a contract with tools (default nu-developer). Returns
-# {answer, finished, proposals, turns, tools, recurring_errors, log}: proposals are the <path>.proposed files written in
+# {answer, finished, proposals, turns, tools, recurring_errors, log, waited}: proposals are the <path>.proposed files written in
 # this session, for the reviewer to diff, apply (mv) or reject (rm). When the turns run out, one more is asked for with
 # every tool closed: `finished` is then false and the answer is the model's account of what it has and what is missing.
 # recurring_errors are the error lines met three times or more: often a broken environment, which the model works
 # around rather than reports. --analysis is for a question whose answer is the result: no proposals, no gate.
 # --resume <log> continues a session with the reviewer's answer as the task. With --steps, the task is the goal and the steps come one at a time: each is given when the last is answered,
 # in the same session, with its own turn budget (the model works better on a step than on the whole at once).
+# --max-wait: after this long waiting for the server's turn, give up and fail.
+# --no-turn: run without waiting for the server's turn (the server must be free).
 export def ai-code [
     task: string
     --dir(-d): path              # the project (default: the current directory)
@@ -85,6 +88,43 @@ export def ai-code [
     --pending                    # also start from the proposals already waiting in the project (their paths are written to the session's list at the start); for a second round on the same change
     --start-from: list<string> = []   # as --pending, but only the proposals waiting for these paths
     --no-agents-md               # do not include the project's AGENTS.md in the system prompt
+    --max-wait: duration         # after this long waiting for the server's turn, give up and fail
+    --no-turn                    # run without waiting for the server's turn (the server must be free)
+    --quiet(-q)
+] {
+    let root = ($dir | default (pwd) | path expand)
+    let session = {|| code-session $task --dir $dir --files $files --purpose $purpose --contract $contract --contracts $contracts --steps $steps --max-turns $max_turns --turn-tokens $turn_tokens --try $try --resume $resume --start-from $start_from --analysis=($analysis) --allow-run=($allow_run) --no-think=($no_think) --pending=($pending) --no-agents-md=($no_agents_md) --quiet=($quiet) }
+
+    if $no_turn {
+        # run without waiting for the server's turn
+        let result = (do $session)
+        $result | insert waited 0sec
+    } else {
+        # run inside ai-turn: the session waits for the server's turn, then runs
+        # waited is read inside the closure, where $env.AI_TURN is still set
+        ai-turn $purpose {|| do $session | insert waited ($env.AI_TURN | from nuon | get waited) } --dir $root --max-wait=$max_wait
+    }
+}
+
+# The session itself, called by ai-code inside ai-turn. Body unchanged from the original ai-code.
+def code-session [
+    task: string
+    --dir(-d): path
+    --files(-f): list<string> = []
+    --purpose(-u): string = 'reasoner'
+    --contract(-c): string = 'nu-developer'
+    --contracts: string
+    --steps(-s): list<string> = []
+    --max-turns: int
+    --analysis
+    --allow-run
+    --no-think
+    --turn-tokens: int = 16000
+    --try: string
+    --resume: path
+    --pending
+    --start-from: list<string> = []
+    --no-agents-md
     --quiet(-q)
 ] {
     let root = ($dir | default (pwd) | path expand)
@@ -403,6 +443,8 @@ export def ai-task [
     --allow-run
     --max-turns: int
     --max-tokens: int = 600      # per answer, for Enrich
+    --max-wait: duration         # after this long waiting for the server's turn, give up and fail
+    --no-turn                    # run without waiting for the server's turn
 ] {
     let records = $in
     let piped = ($records != null)
@@ -433,6 +475,6 @@ export def ai-task [
     } else if $chosen.verb == 'Enrich' {
         $records | ai-contract-ask $chosen.path --dir $dir --purpose $purpose --max-tokens $max_tokens
     } else {
-        (ai-code $task --contract $chosen.path --contracts $dir --dir $project --files $files --steps $steps --purpose $purpose --max-turns $max_turns --allow-run=$allow_run)
+        (ai-code $task --contract $chosen.path --contracts $dir --dir $project --files $files --steps $steps --purpose $purpose --max-turns $max_turns --allow-run=$allow_run --max-wait=$max_wait --no-turn=$no_turn)
     }
 }

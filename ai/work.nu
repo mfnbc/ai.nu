@@ -105,6 +105,8 @@ export def ai-work [
     --max-turns: int
     --no-think
     --check-timeout: duration = 10min
+    --max-wait: duration         # after this long waiting for the server's turn, give up and fail
+    --no-turn                    # run without waiting for the server's turn
     --quiet(-q)
 ] {
     let root = ($dir | default (pwd) | path expand)
@@ -113,31 +115,45 @@ export def ai-work [
     if ($freed | is-not-empty) and not $quiet { print -e $"freed, their workers were gone: ($freed | get id | str join ', ')" }
     mut rows = []
     while ($rows | length) < $max_cards {
-        let card = (take-next $root ($rows | each {|r| $r.card }) $purpose $contract $contracts $choose $quiet)
-        if $card == null { break }
-        let id = $card.id
-        if not $quiet { print -e $"(ansi cyan)($id) ($card.title)(ansi reset)" }
-        let waiting = ($card.proposals | where {|p| $root | path join $"($p).proposed" | path exists })
-        let card = ($card | update proposals $waiting)
-        let files = ($card.files | append $waiting | uniq | each {|f| if $f in $waiting { $"($f).proposed" } else { $f } }
-            | where {|f| ($root | path join $f | path type) != dir })
-        let try_code = (if $allow_run and $card.check != '' { $card.check })
-        let r = (try {
-            with-env {AI_BOARD_CARD: $id, AI_BOARD_PLAN: ''} {
-                (ai-code (card-task $card ($try_code != null)) --dir $root --files $files --purpose $purpose --contract $card.contract --contracts $contracts --start-from $waiting --analysis=($card.kind == analysis)
-                    --max-turns $max_turns --allow-run=$allow_run --try $try_code --no-think=$no_think --quiet=$quiet)
+        # an empty board does not queue
+        let tried = ($rows | each {|r| $r.card })
+        if (ai-board-next --dir $root --full | where {|c| $c.id not-in $tried } | is-empty) { break }
+        # The card is taken and worked on in one turn: a card is not `doing` while its worker waits. The log, the check
+        # and the hand-in come after it and need no server.
+        let work = {||
+            let card = (take-next $root $tried $purpose $contract $contracts $choose $quiet)
+            if $card == null { null } else {
+                if not $quiet { print -e $"(ansi cyan)($card.id) ($card.title)(ansi reset)" }
+                let waiting = ($card.proposals | where {|p| $root | path join $"($p).proposed" | path exists })
+                let card = ($card | update proposals $waiting)
+                let files = ($card.files | append $waiting | uniq | each {|f| if $f in $waiting { $"($f).proposed" } else { $f } }
+                    | where {|f| ($root | path join $f | path type) != dir })
+                let try_code = (if $allow_run and $card.check != '' { $card.check })
+                let r = (try {
+                    with-env {AI_BOARD_CARD: $card.id, AI_BOARD_PLAN: ''} {
+                        (ai-code (card-task $card ($try_code != null)) --dir $root --files $files --purpose $purpose --contract $card.contract --contracts $contracts --start-from $waiting --analysis=($card.kind == analysis)
+                            --max-turns $max_turns --allow-run=$allow_run --try $try_code --no-think=$no_think --quiet=$quiet --no-turn)
+                    }
+                } catch {|e| {error: $e.msg} })
+                {card: $card, r: $r, waited: (if $no_turn { 0sec } else { $env.AI_TURN | from nuon | get waited })}
             }
-        } catch {|e| {error: $e.msg} })
+        }
+        let done = (if $no_turn { do $work } else { ai-turn $purpose $work --dir $root --max-wait=$max_wait })
+        if $done == null { break }
+        let card = $done.card
+        let r = $done.r
+        let id = $card.id
+        let waiting = $card.proposals
         if $r.error? != null {
             # the server or the set-up, not the card: no round, and no further card
             let status = (ai-board-card $id --dir $root).status
             if $status == doing { ai-board-return $id $"the session broke off \(the server or the set-up, not the card): ($r.error)" --by $card.by --no-round --dir $root }
-            $rows ++= [{card: $id, title: $card.title, outcome: 'session failed: stopped', check: '', proposals: [], turns: 0, log: ''}]
+            $rows ++= [{card: $id, title: $card.title, outcome: 'session failed: stopped', check: '', proposals: [], turns: 0, log: '', waited: $done.waited}]
             break
         }
         let mine = ($r.proposals | get -o path | default [] | each {|p| $p | str replace -r '(\.proposed)+$' '' } | uniq)
         let proposals = ($waiting | append $mine | uniq)
-        let row = {card: $id, title: $card.title, outcome: '', check: '', proposals: $proposals, turns: $r.turns, log: $r.log}
+        let row = {card: $id, title: $card.title, outcome: '', check: '', proposals: $proposals, turns: $r.turns, log: $r.log, waited: $done.waited}
         let log = {|event: string| ai-board-log $id $event --by $card.by --proposals $mine --dir $root | ignore }
         do $log $"session: (if $r.finished { 'finished' } else { 'NOT finished' }), ($r.turns) turns, proposals: (if ($mine | is-empty) { 'none' } else { $mine | str join ', ' }), log: ($r.log | str replace $nu.home-dir '~')"
         if ($r.recurring_errors | is-not-empty) {
@@ -176,6 +192,8 @@ export def ai-plan [
     --purpose(-u): string = 'reasoner'
     --max-turns: int
     --allow-run                  # as for ai-code
+    --max-wait: duration         # after this long waiting for the server's turn, give up and fail
+    --no-turn                    # run without waiting for the server's turn
 ] {
     let root = ($dir | default (pwd) | path expand)
     let contracts = (project-contracts $root)
@@ -183,7 +201,7 @@ export def ai-plan [
     let task = $"($goal)\n\nThe developers a card's `contract` may name:\n($devs | each {|d| $'- ($d.name): ($d.description)' } | str join (char newline))"
     # AI_BOARD_PLAN offers the planner's tools, and holds the names board_add accepts
     let r = (with-env {AI_BOARD_PLAN: ($devs | get name | str join ' '), AI_BOARD_CARD: ''} {
-        ai-code $task --dir $root --files $files --purpose $purpose --contract planner --contracts $contracts --max-turns $max_turns --allow-run=$allow_run
+        ai-code $task --dir $root --files $files --purpose $purpose --contract planner --contracts $contracts --max-turns $max_turns --allow-run=$allow_run --max-wait=$max_wait --no-turn=$no_turn
     })
     let ids = (open $r.log | get tools | where tool == board_add | get result | parse --regex '^Added (?<id>T\d+)' | get id)
     {cards: (ai-board --dir $root --full | where id in $ids | reject body), finished: $r.finished, answer: $r.answer, log: $r.log}

@@ -3,12 +3,14 @@
 # says; everything else is the real code, run in processes of its own. The dispatcher's question goes to a stand-in too,
 # which answers what $env.ANSWER says; and the last tests run the real ai-code, only its call to the server replaced.
 use std/assert
+use ../ai/board.nu process-start
 
 const AI = (path self ../ai)
 const STAND_IN = r#'
 # what the title asks for: `propose`, `short` (turns run out), `split`, `answer`, `boom`, `slow`, `plan`
 export def ai-code [task: string, --dir(-d): path, --files(-f): list<string> = [], --purpose(-u): string, --contract(-c): string, --contracts: string,
-    --max-turns: int, --analysis, --allow-run, --no-think, --try: string, --start-from: list<string> = [], --quiet(-q)] {
+    --max-turns: int, --analysis, --allow-run, --no-think, --try: string, --start-from: list<string> = [],
+    --max-wait: duration, --no-turn, --quiet(-q)] {
     let log = (mktemp --tmpdir --suffix .nuon)
     let title = ($task | lines | first)
     if $title has boom { error make {msg: "no answer from http://10.9.8.7:80/v1"} }
@@ -75,9 +77,15 @@ def main [] {
     let code_nu = ($tmp | path join real code.nu)
     open --raw $code_nu | str replace 'use base.nu [ai-req ai-call]' 'use base.nu [ai-req]' | str replace 'use config.nu [ai-purpose-session]' $CALL | save -f $code_nu
     $STAND_IN | save -f ($tmp | path join ai code.nu)
+    for d in [ai real] {
+        let turn_nu = ($tmp | path join $d turn.nu)
+        open --raw $turn_nu | str replace 'use config.nu [ai-purpose ai-purpose-session]' "def ai-purpose [] { [{name: ''}] }\ndef ai-purpose-session [name: string] { {name: $name} }" | save -f $turn_nu
+    }
     $env.ASKED = ($tmp | path join asked.nuon)
     $env.ANSWER = ''
-    hide-env -i AI_CONTRACTS AI_BOARD_CARD AI_BOARD_PLAN
+    # Set AI_TURNS to a directory of the test's own, so tests do not queue for the real servers.
+    $env.AI_TURNS = ($tmp | path join turns)
+    hide-env -i AI_CONTRACTS AI_BOARD_CARD AI_BOARD_PLAN AI_TURN
     let use_ai = $"use ($tmp)/ai *; "
     let run_in = {|ai: string, d: string, code: string| let r = (do { cd $d; ^nu -c $"use ($tmp)/($ai) *; ($code) | to nuon" } | complete)
         if $r.exit_code != 0 { error make {msg: $r.stderr} }; $r.stdout | from nuon }
@@ -256,5 +264,32 @@ def main [] {
     assert equal ($cards | where status == review | get files | flatten | sort) [f0.nu f1.nu f2.nu f3.nu f4.nu f5.nu]
     assert equal ($cards | where status == ready | length) 6
     assert (not ($d | path join overlap.txt | path exists)) 'two sessions wrote one file at once'
+
+    print 'turns: another project holds the server'
+    let d = (do $project)
+    # this very process holds it, so the holder is alive
+    let holder = ($env.AI_TURNS | path join reasoner holder)
+    mkdir $holder
+    rm -f ...(glob ($holder | path join '*.nuon'))
+    {by: other, pid: $nu.pid, start: (process-start $nu.pid), time: now} | to nuon | save ($holder | path join busy.nuon)
+    assert equal (do $run $d "ai-work --quiet") []
+    do $run $d "ai-board-add 'propose A' b --files [a.nu]; ai-board-add 'propose B' b --files [b.nu]"
+    let gave_up = (do $run $d "try { ai-work --quiet --max-wait 1sec; '' } catch {|e| $e.msg }")
+    said 'gave up' $gave_up
+    assert ($gave_up has 'no turn on reasoner after 1sec: other holds it')
+    assert equal (do $run $d "ai-board --full" | select status rounds) [[status rounds]; [ready 0] [ready 0]]
+    assert equal (do $run $d "ai-work --quiet --no-turn" | select card outcome waited) [[card outcome waited]; [T001 review 0sec]]
+
+    print 'turns: free again; the check runs when the turn is passed on, and nobody queues after the last card'
+    rm ($holder | path join busy.nuon)
+    let seen = ($tmp | path join seen.txt)
+    let d = (do $project)
+    with-env {CHECK: $"use ($tmp)/ai *; $'\(ai-turns | get 0.holder)@\($env.AI_TURN? | default none)' | save -f '($seen)'"} {
+        do $run $d "ai-board-add 'propose C' b --files [a.nu] --check $env.CHECK" }
+    let r = (do $run $d "ai-work --quiet -n 5")
+    assert equal ($r | select outcome check) [[outcome check]; [review pass]]
+    said 'holder and marker in the check' (open --raw $seen)
+    assert equal (open --raw $seen) '@none'
+
     print passed
 }
