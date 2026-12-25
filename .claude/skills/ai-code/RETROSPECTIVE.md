@@ -20,7 +20,7 @@ output shapes, and edited files it could not read whole.
 | Searches and never proposes | A gate in the loop: after 10 turns only proposing and checking stay open | With the changes below, v9 to v17: 287 of 296 sessions propose. A gate moves it; reminders did not |
 | The same slip again and again | Repeats become Lessons in a versioned contract (v1 to v17) | Parse slips fell; some still recur (below) |
 | Code that parses and fails when run | `run_nu`, `cargo_check`: it runs its own proposals in a copy | It sees the error itself, without a round through the reviewer |
-| Files too big for it (40,000 characters) | Every module split at its seams; a generated AGENTS.md and code map | It reads whole files. The code got better for people too |
+| Files too big for it (40,000 characters) | Every module split at its seams; a generated AGENTS.md and code map | It reads whole files. My opinion, not measured: the code got better for people too |
 | Fixes the example, breaks the corpus | `project_check`: the project's own measurements in its sandbox | Told to run them, it drove real losses from 10 to 0 by itself |
 | Goals described loosely | Briefs give the exact structure, the lines, and what must not change | Usually one round where a goal took three or four |
 
@@ -42,7 +42,7 @@ output shapes, and edited files it could not read whole.
   not changed when, in 172 of 310 cases, it had. Both fixed 2026-12-22; the effect on later sessions is not yet measured.
 - **Recurring slips:** pipelines inside list brackets, block-scoped `let`, regex escaping.
 - **Open-ended analysis** is its weakest work; the KJV "of" audit has failed twice.
-- **36% of its tool calls are file reads.** The code map was meant to bring that down. Measured on 2026-12-21, sessions with it read no fewer files before their first proposal (median 7, against 6.5).
+- **36% of its tool calls are file reads.** The code map was meant to bring that down. Measured on 2026-12-21, sessions with it read no fewer files before their first proposal (median 7, against 6.5). A written guide did help: the same newcomer's question took 16 to 26 turns before it and 6 to 15 after, though the task is the guide's own first example.
 
 ## The coach's own failures
 

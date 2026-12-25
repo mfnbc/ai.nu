@@ -92,7 +92,7 @@ is a contract: [ai/data/contracts/README.md](ai/data/contracts/README.md) has th
 
 A project complies when:
 
-- its developer contract, in `<project>/contracts/`, has `extends = "worker"` (or a developer that extends it);
+- its developer contract, if it has one, is in `<project>/contracts/` and has `extends = "worker"` (or a developer that extends it);
 - its names, layout and decisions are in its `AGENTS.md`, not in the contract;
 - its checks are in `.ai-code-checks.nuon`;
 - `ai-contract-lint` shows no error.
