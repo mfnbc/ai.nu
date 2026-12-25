@@ -10,6 +10,7 @@
 # process is gone is passed over. A turn within a turn on the same server runs at once.
 
 use board.nu process-start
+use config.nu [ai-purpose ai-purpose-session]
 
 def turns-dir [] { $env.AI_TURNS? | default ($nu.cache-dir | path join ai-code turns) }
 def server-dir [server: string] { (turns-dir) | path join ($server | str replace -a '/' '_') }
@@ -90,43 +91,134 @@ def write-last [server: string, project: string] {
     $project | save -f --raw (last-file $server)
 }
 
-# Wait until it is this project's turn, run the job, pass the turn on, return the job's value. --project: the name of
-# the project; default, the name of the current directory.
-export def ai-turn [server: string, job: closure, --project: string] {
-    let project = ($project | default (pwd | path basename))
-    let pid = $nu.pid
-    # a turn within a turn on the same server runs at once: the holder is this very process
-    if (read-holder $server).pid? == $pid { return (do $job) }
-    mkdir (wait-dir $server)
-    let file = (wait-dir $server | path join $"(date now | into int)-($pid)-(random chars --length 6).nuon")
-    {project: $project, pid: $pid, start: (process-start $pid), time: (date now | format date '%Y-%m-%d %H:%M:%S')}
-        | to nuon | save --raw $file
-    mut said = false
+# The project name: --project, else the text of the nearest .ai-project file at --dir or above, else the directory's name.
+def find-project [project?: string, dir?: path] {
+    if $project != null { return $project }
+    let d = ($dir | default (pwd)) | path expand
+    mut cur = $d
     loop {
-        # a dead holder is passed over: remove exactly the file you read, never the directory
-        let h = (read-holder $server)
-        if $h != null and (process-start $h.pid) != $h.start {
-            free-holder $h.file
-            continue
+        let f = ($cur | path join .ai-project)
+        if ($f | path exists) {
+            let text = (open --raw $f | str trim)
+            if ($text | is-not-empty) { return $text }
         }
-        # is it this job's turn? then take it; the rename is atomic, so of two takers only one wins
-        if $h == null and (my-turn $server $file) and (take-holder $server $project $pid) {
-            # look once more: a turn may have been held and passed on between the look and the take
-            if (my-turn $server $file) { break }
-            free-holder ((read-holder $server).file? | default '')
-        }
-        # say it once: who holds the turn, and since when
-        if not $said and $h != null {
-            $said = true
-            print -e $"($project) waits for the turn on ($server): ($h.by) holds it since ($h.time)"
-        }
-        sleep 200ms
+        let parent = ($cur | path dirname)
+        if $parent == $cur { break }
+        $cur = $parent
     }
+    $d | path basename
+}
+
+# The server to queue for: what --choose answers, else the provider that will answer for a purpose, else the name itself.
+def resolve-server [name: string, choose?: closure] {
+    if $choose != null { return (do $choose) }
+    if $name in (ai-purpose | get name) { (ai-purpose-session $name).name } else { $name }
+}
+
+# Stand in a server's line, and leave it.
+def join-line [server: string, ticket: string, entry: string] {
+    mkdir (wait-dir $server)
+    $entry | save --raw (wait-dir $server | path join $ticket)
+}
+def leave-line [server: string, ticket: string] { ^rm -f -- (wait-dir $server | path join $ticket) }
+
+# Is an AI_TURN marker believed? The holder of its server must have the same pid and start and be alive.
+def marker-believed [marker: record] {
+    let h = (read-holder $marker.server)
+    $h != null and $h.pid == $marker.pid and $h.start == $marker.start and (process-start $h.pid) == $h.start
+}
+
+# Wait until it is this project's turn, run the job, pass the turn on, return the job's value.
+# --project: the name of the project; default, the nearest .ai-project file at --dir or above, else the directory's name.
+# --dir: the directory to start looking for .ai-project (default: current directory).
+# --max-wait: after this long without a turn, remove your wait file and fail.
+# --choose: a closure that returns the server's name, replacing purpose resolution.
+# A `timeout` around a call counts the waiting too.
+export def ai-turn [
+    server: string
+    job: closure
+    --project: string
+    --dir: path
+    --max-wait: duration
+    --choose: closure
+] {
+    let start_time = (date now)
+    let pid = $nu.pid
+    let start = (process-start $pid)
+    let project = (find-project $project $dir)
+
+    # Resolve the server (purpose or --choose)
+    let asked = $server
+    let server = (resolve-server $asked $choose)
+
+    # Inside a turn: believe AI_TURN only when the holder of its server has the same pid and start and is alive
+    let marker = (try { $env.AI_TURN | from nuon } catch { null })
+    if $marker != null and (marker-believed $marker) {
+        if $server == $marker.server {
+            # the marker stays the holder's, so that a program this job starts is inside as well
+            return (do $job)
+        } else {
+            error make --unspanned {msg: $"this job holds ($marker.server) and does not wait for ($server)"}
+        }
+    }
+
+    # this job's place in every line it stands in: its name is the time it came, kept when it moves to another server
+    let ticket = $"(date now | into int)-($pid)-(random chars --length 6).nuon"
+    let entry = ({project: $project, pid: $pid, start: $start, time: (date now | format date '%Y-%m-%d %H:%M:%S')} | to nuon)
+    mut at = $server
+    try {
+        mut said = false
+        join-line $at $ticket $entry
+        loop {
+            let here = $at
+            let h = (read-holder $here)
+            # a dead holder is passed over: remove exactly the file you read, never the directory
+            if $h != null and (process-start $h.pid) != $h.start {
+                free-holder $h.file
+                continue
+            }
+            if $h == null and (my-turn $here $ticket) {
+                # a wait can be long: ask again which server answers, and move to the other line when it changed
+                let now = (resolve-server $asked $choose)
+                if $now != $here {
+                    leave-line $here $ticket
+                    join-line $now $ticket $entry
+                    $at = $now
+                    $said = false
+                    continue
+                }
+                # the rename is atomic, so of two takers only one wins; then look once more, since a turn may have been
+                # held and passed on between the look and the take
+                if (take-holder $here $project $pid) {
+                    if (my-turn $here $ticket) { break }
+                    free-holder ((read-holder $here).file? | default '')
+                }
+            }
+            if $max_wait != null and ((date now) - $start_time) > $max_wait {
+                let who = (if $h == null { 'nobody holds it' } else { $"($h.by) holds it since ($h.time)" })
+                error make --unspanned {msg: $"no turn on ($here) after ($max_wait): ($who)"}
+            }
+            # say it once: who holds the turn, and since when
+            if not $said and $h != null {
+                $said = true
+                print -e $"($project) waits for the turn on ($here): ($h.by) holds it since ($h.time)"
+            }
+            sleep 200ms
+        }
+    } catch {|e|
+        # also after Ctrl-C in a shell that lives on: a place left behind would stop everybody
+        for d in (try { ls (turns-dir) | get name } catch { [] }) { leave-line ($d | path basename) $ticket }
+        error make --unspanned {msg: $e.msg}
+    }
+    let cur_server = $at
+    leave-line $cur_server $ticket
+
+    # set AI_TURN for the job: a nuon string so child programs inherit it
+    $env.AI_TURN = ({server: $cur_server, pid: $pid, start: $start, waited: ((date now) - $start_time)} | to nuon)
     let r = (try { {v: (do $job)} } catch {|e| {e: $e.msg} })
     # when you hold it: remove your wait file, write last, then remove your holder file, and pass the turn on
-    ^rm -f -- $file
-    write-last $server $project
-    free-holder ((read-holder $server).file? | default '')
+    write-last $cur_server $project
+    free-holder ((read-holder $cur_server).file? | default '')
     if ($r.e? | default null) != null { error make --unspanned {msg: $r.e} }
     $r.v
 }

@@ -87,16 +87,24 @@ ai-board-release             # free the cards of workers that died
 ### Taking turns on a server
 
 A local server answers one request at a time. Projects that share one take turns, as on a token ring: each waits for its
-turn, holds the server for one whole job, and passes it on to the next waiting project by name. Name the server as its
-provider is named, so that every project means the same one.
+turn, holds the server for one whole job, and passes it on to the next waiting project by name.
 
 ```nushell
-ai-turn lan-small {|| ai-work --allow-run }   # waits, runs the job, returns its value; --project defaults to the directory's name
-ai-turns                                      # who holds each server, since when, and who waits
+ai-turn reasoner {|| my-long-batch }   # waits, runs the job, returns its value
+ai-turn reasoner --max-wait 30min {|| my-long-batch }   # or fails with "no turn on ..." after half an hour
+ai-turns                               # who holds each server, since when, and who waits
 ```
 
-A turn within a turn runs at once, and the turn of a program that died is passed on. Nothing takes a turn by itself yet:
-a call made outside `ai-turn` does not wait.
+- The server is a provider's name or a purpose. For a purpose it is the provider that will answer, asked again when the
+  turn comes, since a wait can be long.
+- The project is the text of the nearest `.ai-project` file at the directory or above, else the directory's name.
+  Several directories of one project then share one place in the ring.
+- Programs a job starts are inside its turn. A job that holds one server does not wait for a second: it fails at once.
+- Inside a job, `$env.AI_TURN` says which server it holds and how long it waited. A `timeout` around the call counts the
+  waiting too; `--max-wait` does not touch the job.
+- The turn of a program that died is passed on, and Ctrl-C leaves the line.
+
+Nothing takes a turn by itself yet: a call made outside `ai-turn` does not wait.
 
 ### Roles and contracts
 
