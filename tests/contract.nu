@@ -167,7 +167,7 @@ def test6 [] {
     enrich late "[schema.fill.reason]\ntype = 'string'\n[schema.fill.verdict]\nenum = ['a', 'b']" 'a reason, then a verdict' | put $d late
     ($WORKER | str replace "'worker'" "'alone'" | str replace 'Read before you write.' $"## Tools\nread_file reads.\n('' | fill -c x -w 6000)") | put $d alone
     for n in [early alone] { said $n (do $lint $n warn) }
-    assert equal (do $lint early warn) ['field reason is not named in the prompt' 'verdict is decided before reason: put the free text first']
+    assert equal (do $lint early warn) ['field reason is not named in the prompt' 'verdict is decided before reason: compare it with the free text first']
     assert equal (ai-contract-lint late --dir $d) []
     assert equal (do $lint alone warn | length) 3
     assert equal (do $lint alone error) []
@@ -235,6 +235,7 @@ def test9 [] {
     let refused = (fails { [{a: 1}] | ai-contract-ask abstract --dir $d })
     said 'ask' $refused
     assert ($refused has 'contract abstract is abstract: ask one that extends it')
+    assert ((fails { [{a: 1}] | ai-contract-decide abstract --dir $d }) has 'is abstract: ask one that extends it')
 }
 
 def main [] {

@@ -266,11 +266,12 @@ def lint-file [p: string, dir?: string] {
     let prompt = if ($c.prompt? | is-empty) { '' } else { ai-contract-system $c }
     let own_prompt = if ($own.prompt? | is-empty) { '' } else { ai-contract-system $own }
     let unnamed = $fill | where {|f| $prompt !~ $"\\b($f.k | str replace -ra '(\W)' '\$1')\\b" } | each {|f| $"field ($f.k) is not named in the prompt" }
-    # the answer is written in the declared order: a verdict given first is not reasoned, only defended
+    # the answer is written in the declared order, so a verdict given first is not reasoned from the ground; whether that
+    # costs anything differs by question (compare both)
     let is_ground = {|f| $f.k =~ '(^|_)(reason|ground|mechanism)' and ($f.spec.enum? == null) }
     let early = $fill | enumerate | where {|x| $x.item.spec.enum? != null } | each {|x|
         let after = $fill | skip ($x.index + 1) | where {|f| do $is_ground $f } | get -o k | default []
-        if ($after | is-not-empty) { $"($x.item.k) is decided before ($after | str join ', '): put the free text first" }
+        if ($after | is-not-empty) { $"($x.item.k) is decided before ($after | str join ', '): compare it with the free text first" }
     } | compact
     let apart = if $loaded.error? == null and $verb == 'Enact' and not ($c.lineage | any {|l| $l starts-with 'worker v' }) { ['a developer contract that does not extend worker'] } else { [] }
     let tool_text = if $own_prompt =~ '(?im)^\s*(#+[^\n]*\btools\b[^\n]*|((your|the)\s+)?tools\s*(:[^\n]*)?)$' { ['the prompt has a Tools section: their schemas are sent already'] } else { [] }
@@ -441,6 +442,7 @@ export def ai-contract-decide [
 ] {
     let records = $in
     let c = ai-contract-load $name --dir $dir
+    if ($c.metadata?.abstract? | default false) { error make {msg: $"contract ($name) is abstract: ask one that extends it"} }
     if $c.action.verb != 'Decide' { error make {msg: $"contract ($name) is ($c.action.verb): ai-contract-decide asks Decide contracts"} }
     let qs = ($c.questions | transpose id q | each {|x| {id: $x.id, q: $x.q, threshold: ($x.q.threshold? | default 0.9),
         built: (match $x.q.type {
