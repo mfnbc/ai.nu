@@ -25,6 +25,21 @@ def own-path [scratch: path, rel: string] {
     mkdir ($scratch | path join $rel | path dirname)
 }
 
+# The session's proposals in `dir`: the absolute paths of the <path>.proposed files. With AI_CODE_SESSION, exactly the
+# ones its propose tools listed (the list file ai-code/sessions/<session>.txt, one project-relative path per line) that
+# still exist; without one, every <path>.proposed in the project.
+export def session-proposals [dir: path]: nothing -> list<string> {
+    let session = ($env.AI_CODE_SESSION? | default '')
+    if $session == '' {
+        (cd $dir; glob '**/*.proposed' --exclude [**/target/** **/target-review/** **/.git/**])
+    } else {
+        let list = ($nu.cache-dir | path join ai-code sessions $"($session).txt")
+        if not ($list | path exists) { return [] }
+        (open --raw $list | lines | each {|l| $l | str trim } | where {|l| $l != '' } | uniq
+            | each {|rel| let p = $"($dir | path join $rel).proposed"; if ($p | path exists) { $p } else { null } } | compact)
+    }
+}
+
 # The scratch copy of `dir` for `use` (a kind: run, check), brought up to date. Returns {path, proposals}.
 export def proposal-scratch [dir: path, use: string] {
     let name = ($dir | path basename)
@@ -54,15 +69,7 @@ export def proposal-scratch [dir: path, use: string] {
     # the proposals laid over the copy: with a session, exactly the ones its propose tools listed (the list file
     # ai-code/sessions/<session>.txt, one project-relative path per line) that still exist; without one, every
     # <path>.proposed in the project, as before
-    let props = if $session == '' {
-        (cd $dir; glob '**/*.proposed' --exclude [**/target/** **/target-review/** **/.git/**])
-    } else {
-        let list = ($nu.cache-dir | path join ai-code sessions $"($session).txt")
-        if ($list | path exists) {
-            (open --raw $list | lines | each {|l| $l | str trim } | where {|l| $l != '' } | uniq
-                | each {|rel| let p = $"($dir | path join $rel).proposed"; if ($p | path exists) { $p } else { null } } | compact)
-        } else { [] }
-    }
+    let props = (session-proposals $dir)
     for p in $props {
         let rel = ($p | path relative-to $dir | str replace -r '\.proposed$' '')
         own-path $scratch $rel

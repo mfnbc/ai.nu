@@ -53,6 +53,19 @@ def main [] {
     assert equal (stray-letters $"($lookalike)b" $"a($lookalike)c") [] 'a letter the file already holds is not stray'
     assert equal (stray-letters 'abc' 'def') [] 'no Arabic letters, nothing stray'
 
+    # 6. patch_diff: a change, a new file whole, one path, and nothing proposed
+    let q = ($root | path join patch)
+    mkdir $q
+    $env.AI_CODE_DIR = $q
+    let patch = (tool patch_diff)
+    assert ((do $patch {} null) =~ '(?i)no proposals') 'nothing proposed is a sentence, not an error'
+    "one\ntwo\n" | save ($q | path join a.nu); "one\nTWO\n" | save ($q | path join a.nu.proposed)
+    "fresh\n" | save ($q | path join b.nu.proposed)
+    let all = (do $patch {} null)
+    assert ($all =~ '(?m)^-two$' and $all =~ '(?m)^\+TWO$') 'the change is shown against the file, not against itself'
+    assert ($all =~ '(?m)^\+fresh$') 'a new file is shown whole'
+    assert (not ((do $patch {path: a.nu} null) =~ 'fresh')) 'path limits the diff'
+
     ^rm -rf -- $root
-    print '5 tests passed'
+    print '6 tests passed'
 }

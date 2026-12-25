@@ -6,7 +6,7 @@
 # refused. run_nu runs code only when $env.AI_CODE_ALLOW_RUN is true.
 use ../../config.nu *
 use ../../rag.nu [ai-rag-search]
-use scratch.nu proposal-scratch
+use scratch.nu [proposal-scratch session-proposals]
 
 def code-dir [] { $env.AI_CODE_DIR? | default (pwd) | path expand }
 
@@ -319,6 +319,33 @@ export-env {
             $x.content | save -f --raw $"($a).proposed"
             session-note ($x.path | str replace -r '(\.proposed)+$' '')
             $"Proposal recorded: ($x.path) \(($x.rationale)\)."
+        }
+    }
+    ai-config-env-tools patch_diff {
+        schema: {
+            description: "Show the session's proposals as a unified diff: each <path>.proposed against the file it proposes for, with project-relative names in the headers. A proposal for a file that does not exist yet shows whole, as added lines. With `path`, only that file's diff."
+            parameters: {type: object, properties: {
+                path: {type: string, description: "(Optional) show only this file's diff, relative to the working directory"}
+            }}
+        }
+        handler: {|x, ctx|
+            let root = (code-dir)
+            let props = (session-proposals $root)
+            let want = ($x.path? | default '')
+            let props = if $want == '' { $props } else {
+                let a = (ok-path ($want | str replace -r '(\.proposed)+$' ''))
+                $props | where {|p| ($p | str replace -r '\.proposed$' '') == $a }
+            }
+            if ($props | is-empty) { return "No proposals." }
+            $props | each {|p|
+                let rel = ($p | path relative-to $root | str replace -r '\.proposed$' '')
+                # a file that does not exist yet is /dev/null, so the proposal shows whole, as added lines
+                let file = ($p | str replace -r '\.proposed$' '')
+                let base = if ($file | path exists) { $file } else { '/dev/null' }
+                let r = (do { ^diff -u --label $rel --label $rel $base $p } | complete)
+                # diff exits 1 when the files differ: that is the diff, not a failure
+                $r.stdout
+            } | str join "\n"
         }
     }
     ai-config-env-tools run_nu {
